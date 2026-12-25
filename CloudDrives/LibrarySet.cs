@@ -29,6 +29,12 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
     /// <summary>Folders that are no library yet, and since when.</summary>
     private Dictionary<string, DateTime> _looseSince = [];
 
+    /// <summary>
+    /// Folders that are no library, and of which it is not known yet whether they came out of one without ever having been
+    /// opened. They are looked at again, and are not made into libraries before that.
+    /// </summary>
+    private readonly HashSet<string> _unclear = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Raised on any thread when a library's state may have changed. The argument tells whether a round ended.</summary>
     public event Action<LibraryFolder, bool>? Changed;
 
@@ -52,14 +58,18 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
         foreach (MirrorState shown in services.State.GetMirrors(options.Key))
         {
-            string path = Path.Combine(folder, shown.FolderName);
+            // A library whose folder Windows does not let anyone look at now is opened once it does. The others are not held up.
+            if (IsRefused(shown.FolderName, out string? libraryId))
+            {
+                continue;
+            }
 
             // A folder that took the place of the one this app made, such as one from a backup, is not what is remembered.
             // It is then compared with the server from the start, once that answers.
-            if (LibraryOf(path) == shown.LibraryId)
+            if (libraryId == shown.LibraryId)
             {
                 // The server says later whether the account may still change it.
-                libraries[shown.FolderName] = Open(shown, canWrite: !FolderProtection.RefusesChanges(path));
+                libraries[shown.FolderName] = Open(shown, canWrite: !FolderProtection.RefusesChanges(Path.Combine(folder, shown.FolderName)));
             }
         }
 
@@ -67,9 +77,30 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
         foreach (string loose in FindLoose())
         {
-            // It may have come out of one of the libraries. If it was not opened by then, it is shown there again.
             moved.Expect(loose);
-            LeftBehind.ClearUnopened(Path.Combine(folder, loose));
+            _unclear.Add(loose);
+        }
+
+        ClearUnopened();
+    }
+
+    /// <summary>
+    /// Takes away folders that came out of one of the libraries and were not opened by then, so that they are shown there again.
+    /// One that is in use, or that Windows refuses to open, holds nothing else up. It is tried again later.
+    /// </summary>
+    private void ClearUnopened()
+    {
+        foreach (string name in _unclear.ToArray())
+        {
+            try
+            {
+                LeftBehind.ClearUnopened(Path.Combine(folder, name));
+                _unclear.Remove(name);
+            }
+            catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+            {
+                Logger.Info("A folder that is no library could not be looked at: {0}", e.Message);
+            }
         }
     }
 
@@ -146,14 +177,14 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         Dictionary<string, DateTime> loose = [];
         List<string> settled = [];
         DateTime now = DateTime.UtcNow;
+        ClearUnopened();
 
         foreach (string name in FindLoose())
         {
             DateTime since = _looseSince.GetValueOrDefault(name, now);
             loose[name] = since;
-            bool isEmpty = !Directory.EnumerateFileSystemEntries(Path.Combine(folder, name)).Any();
 
-            if (now - since >= (isEmpty ? EmptyNameSettles : NameSettles))
+            if (!_unclear.Contains(name) && IsEmpty(name) is { } isEmpty && now - since >= (isEmpty ? EmptyNameSettles : NameSettles))
             {
                 settled.Add(name);
             }
@@ -161,6 +192,20 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
         _looseSince = loose;
         return settled;
+    }
+
+    /// <summary>Whether a folder has nothing in it. Null when nobody may look now, which must not hold up anything else.</summary>
+    private bool? IsEmpty(string name)
+    {
+        try
+        {
+            return !Directory.EnumerateFileSystemEntries(Path.Combine(folder, name)).Any();
+        }
+        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        {
+            Logger.Info("A new folder could not be looked into: {0}", e.Message);
+            return null;
+        }
     }
 
     /// <summary>Makes a folder that someone made here the folder of a library, together with what is in it.</summary>
@@ -181,14 +226,33 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
     /// <summary>
     /// Finds the folders in the drive that belong to no library: those made here, and those moved here out of a library.
-    /// What is left of a library that was taken away is not among them.
+    /// What is left of a library that was taken away is not among them, nor is a folder of which that is not certain.
     /// </summary>
-    private IEnumerable<string> FindLoose() => ListedItem.In(folder)
+    public IEnumerable<string> FindLoose() => ListedItem.In(folder)
         .Where(item => item.Kind == LocalKind.Folder
             && (item.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0
             && !_libraries.ContainsKey(item.Name)
-            && (!item.IsPlaceholder || LibraryOf(Path.Combine(folder, item.Name)) is null))
+            && (!item.IsPlaceholder || (!IsRefused(item.Name, out string? libraryId) && libraryId is null)))
         .Select(item => item.Name);
+
+    /// <summary>Whether Windows refuses to say which library a folder belongs to.</summary>
+    /// <param name="name">The folder's name.</param>
+    /// <param name="libraryId">Otherwise the library, or null for a folder of none.</param>
+    private bool IsRefused(string name, out string? libraryId)
+    {
+        libraryId = null;
+
+        try
+        {
+            libraryId = LibraryOf(Path.Combine(folder, name));
+            return false;
+        }
+        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        {
+            Logger.Warn("A library's folder could not be looked at: {0}", e.Message);
+            return true;
+        }
+    }
 
     /// <summary>The library that a folder belongs to as this app made it. Null for any other folder, or for none.</summary>
     private static string? LibraryOf(string path)

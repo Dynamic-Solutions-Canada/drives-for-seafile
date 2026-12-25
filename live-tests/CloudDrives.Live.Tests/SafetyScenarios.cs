@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using SeafileSync.Tests;
 using SeafileSync.Web;
@@ -44,6 +46,7 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         ("a server that lost all libraries takes nothing away here", SurvivesALostServer),
         ("a library folder that vanished while the app was closed comes back", RestoresALostFolder),
         ("a drive that something else took away comes back", RestoresALostDrive),
+        ("a folder in the drive that cannot be opened holds nothing else up", IgnoresLockedFolders),
         ("a full disk loses and damages nothing", SurvivesAFullDisk),
         ("a folder left by an earlier installation is never taken over", RefusesFolderInTheWay),
         ("taking all drives away keeps downloaded files when asked to", TakesDrivesAway),
@@ -952,6 +955,46 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         catch (COMException e)
         {
             throw new IOException(e.Message, e);
+        }
+    }
+
+    /// <summary>
+    /// Two folders that belong to no library: one that is open in a program that lets nobody delete it, as a terminal does with the
+    /// folder it is in, and one that nobody may look into.
+    /// </summary>
+    private async Task IgnoresLockedFolders()
+    {
+        string library = await person.CreateLibraryAsync("Beside locked ones");
+        await person.UploadAsync(library, "a.txt", "a"u8.ToArray());
+        string folder = await LibraryAsync("Beside locked ones");
+        string open = Path.Combine(Main, "Open in a terminal");
+        string closed = Path.Combine(Main, "Nobody may look");
+        await Host.StopAsync();
+        Directory.CreateDirectory(open);
+        Directory.CreateDirectory(closed);
+        using Process terminal = Process.Start(new ProcessStartInfo("cmd.exe", "/c pause") { WorkingDirectory = open, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true })!;
+        DirectoryInfo shut = new(closed);
+        DirectorySecurity refused = shut.GetAccessControl();
+        refused.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory | FileSystemRights.Delete, AccessControlType.Deny));
+        shut.SetAccessControl(refused);
+
+        try
+        {
+            await Host.StartAsync();
+            await RefreshUntilAsync(() => File.Exists(Path.Combine(folder, "a.txt")), "the drive is shown");
+            File.WriteAllText(Path.Combine(folder, "b.txt"), "b");
+            await person.UploadAsync(library, "c.txt", "c"u8.ToArray());
+            Same(["a.txt = a", "b.txt = b", "c.txt = c"], await SettleAsync(person, library, folder), "the library beside them");
+            Check(Directory.Exists(open) && Directory.Exists(closed), "both folders are still there");
+        }
+        finally
+        {
+            terminal.Kill();
+            await terminal.WaitForExitAsync();
+            refused.RemoveAccessRuleAll(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny));
+            shut.SetAccessControl(refused);
+            Directory.Delete(open);
+            Directory.Delete(closed);
         }
     }
 
