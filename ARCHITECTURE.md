@@ -1,0 +1,150 @@
+# Architecture
+
+Drives for Seafile shows the libraries of a Seafile server as drives in File Explorer. It is meant to replace both official Windows programs: SeaDrive, whose files download when they are opened, and the sync client, which keeps ordinary folders on the PC the same as folders on the server.
+
+**What works today:** drives, for reading and changing files, file locks, and choosing where drives are kept and how they are removed. Share links and synced folders are the next steps, in that order; see [What comes next](#what-comes-next).
+
+## Parts
+
+| Part | Holds | Runs on |
+| --- | --- | --- |
+| `SeafileSync/` | Everything about Seafile and nothing about Windows: signing in, the sync requests, how libraries are stored, comparing and joining two sides, what is remembered between runs, which library belongs in which drive | Anything with .NET, so it is tested on Linux |
+| `CloudDrives/` | Everything about drives in Windows: registering them with Explorer, showing files that are not downloaded, answering Windows when one is opened, moved or deleted, noticing changes, "always keep on this device" | Windows |
+| `DrivesForSeafile/` | The app: accounts, windows, tray icon, texts | Windows |
+| `DrivesForSeafileMSIX/` | The package's manifest and images | |
+| `external/` | The shared WinUI App Kit and "Our other apps" page, as submodules | |
+
+Each part knows only the ones above it. `SeafileSync` reaches the PC's folders through `ILocalFolder`, which `CloudDrives` implements with placeholders and the tests with a pretend folder.
+
+One process does everything. Windows needs it running to open a file that is not downloaded, so it starts with Windows and closing its window leaves it in the tray.
+
+## How a drive works
+
+1. `AccountDrives` owns one account. It asks which libraries there are, sorts them into drives with `DriveLayout`, and shows each drive that is turned on as a `MountedDrive`.
+2. A `MountedDrive` is one entry in Explorer's sidebar, with a folder for each library. A folder's contents are fetched when it is first opened, so a large library appears at once.
+3. When a program opens a file, Windows asks `DriveConnection` for the part it wants. `FileReader` works out which blocks hold it, downloads those, checks each against its ID and hands them over. `BlockCache` shares blocks between readers.
+
+## Keeping both sides the same
+
+`LibrarySync` does this for one library. It remembers the **synced tree**: every item that was last the same on both sides, each with a key that it keeps when it is renamed or moved. Comparing each side with that tree tells what changed on which side. Without it, a file that is on one side only could be new there or deleted on the other, and guessing wrong loses it.
+
+1. A round starts when the server's state moved on (one request asks about all libraries every 30 seconds), or when `ChangeWatcher` saw a change here and things have been quiet for 2 seconds.
+2. `LocalScan` looks at the folders in which something changed, `RemoteChange` at what differs on the server. Placeholders carry their key, so a renamed or moved item is recognised and keeps its download.
+3. `Puller` makes the server's changes here first. An item that also changed here is kept: a file that was edited on both sides stays as a second copy.
+4. `Pusher` then sends what changed here, as one saved state per portion. `SaveRecord` notes each save beforehand, so that after a crash or a lost connection the next round finds out whether it went through.
+
+What cannot be done now, mostly because a program has a file open, stays different from the synced tree and is therefore found again by the next round, after a restart too. There is no list of pending work that could get out of step.
+
+Files that a program keeps open, as Word does, are sent too once their contents have stayed the same for 10 seconds (`FilesInUse`).
+
+`FileUploads` sends the contents of new and changed files, up to six small ones side by side, before the save that names them.
+
+## Locks
+
+Only servers of the Professional edition have them. `RulesWatch` asks every 30 seconds, for all libraries at once, which files are locked and which folders have rights of their own.
+
+- **Opening an Office document locks it for everyone else.** Office puts a small file beside a document that is open, and `DocumentLocks` finds the document by it. The lock ends once the document is closed and its last changes are on the server, not before. After a crash the app notices that the document is not open any more and ends the lock.
+- **Explorer's menu locks and unlocks any file.** Such a lock stays until someone ends it, or the server does. The command runs in the app and not in Explorer (`CloudDrives/Menu/`). While the app is closed, Windows starts it for a few seconds only to hear that there is nothing to offer.
+- **A file that someone else locked opens read-only,** and cannot be renamed or deleted here (`ItemProtection`). The same goes for folders that may only be read.
+- **What was changed anyway waits.** `HeldChanges` keeps it out of the save, because the server refuses a save as a whole. It is sent when the lock ends, and kept as a second copy if the other person changed the file too.
+
+## Rules that protect files
+
+[docs/data-safety.md](docs/data-safety.md) lists every known way to lose or damage a file, with the check that proves the protection. The rules behind it:
+
+- **Nothing is overwritten that was not seen before.** A file here is only replaced or deleted if it still is what the synced tree says, checked while no other program can write to it. Anything else is a change of its own and is kept.
+- **Very large deletions wait for an answer.** When more than 500 files are gone, the server keeps them until the person agrees or puts them back. A deletion is judged once it is over, and small ones add up for ten minutes, because Windows can take long over a large one and does it bit by bit (`DeletionGuard`).
+- **A folder that nobody opened is not empty.** Windows does not know yet what is in it, so it lets any program remove it as if it were empty. Such a folder is shown again, unless Explorer deleted it: Explorer warns the person first, and is recognised by how it tries, takes back and repeats the deletion.
+- **A folder on its way to another library holds up the library it leaves,** until everything in it that nobody opened is listed at its new place. Otherwise the first library could forget what was in it before the second one knows.
+- **Libraries that may only be read refuse changes at once.** Windows itself does that (`FolderProtection`), so a program is told while saving rather than later. Loose files at the top of a drive, and deleting or renaming a library's own folder, are refused the same way.
+- **Taking a drive away keeps what was not sent.** The last changes are sent first, and files that exist only here stay behind in an ordinary folder.
+- **A library that is missing from a list is not a deleted library.** Its folder is taken away only after the server, asked about that library alone, says for a minute that it is gone. When all libraries are gone at once, nothing is taken away.
+- **A folder counts as complete only while it is.** Before the first file is taken out of it, it is remembered as incomplete, so that it is compared again whatever happens in between.
+- **A drive that Windows no longer has is not a deletion.** Other programs can take it away, and everything that was only online then vanishes here. The app looks first whether the drive is still registered.
+- **What moved to another library stays in the old one until the new one has it.**
+- **Something that cannot be shown is not something that was deleted.** Names Windows cannot hold are left out in one place, `FolderView`, and listed as hidden.
+- **An error is never an empty folder.** While the server cannot be reached, opening a folder that was never listed fails instead of showing nothing. Some programs hide that error and show it as empty.
+- **`desktop.ini`, `Thumbs.db` and `.DS_Store` stay out,** because every computer writes its own.
+
+## How problems are shown
+
+- **A temporary problem is a state, not an alert.** The server being unreachable, a file being open in another program and a full connection show in the tray icon and on the Drives page, and nowhere else. No notification, no window.
+- **A problem clears itself.** What is shown is always worked out from the latest attempt, never kept in a list that someone has to open or dismiss. When the next attempt works, the problem is gone everywhere at once.
+- **An alert means a decision is needed:** signing in again, or approving a large deletion.
+
+A new kind of problem has to be sorted into one of these two before it is shown.
+
+## Decisions
+
+| Decision | Reason |
+| --- | --- |
+| Own libraries at the top of the main drive; departments and groups each a drive of their own, off until turned on | The official layout puts everything two levels down, under "My Libraries" and "Shared with groups" |
+| Drives are named "Seafile" and "Seafile - <department>", without the person's or the server's name | The names should be short. A second account gets a word of its own, "Seafile (work)", or the drives could not be told apart |
+| A library is always a folder inside a drive, even when a department has only one | The department's drive does not change shape when it gets a second library |
+| Sidebar entries, not drive letters | Windows gives letters only to disks and network drives, and there are few to go around |
+| Synced folders are kept in place with everything downloaded, and are apart from drives | Programs that work in Documents or on the Desktop expect ordinary files |
+| Portable code apart from Windows code | The rules about files are the part that must not go wrong, and this way each has a test that runs in seconds |
+| Seafile's own sync code is not used | It is under the GPL and this app is not. [docs/protocol.md](docs/protocol.md) describes what was learned about the requests |
+
+## Limits built in
+
+| Limit | Value | What happens |
+| --- | --- | --- |
+| Looking for changes on the server | every 30 seconds | A change there shows up that much later at most |
+| Sending changes made here | after 2 seconds of quiet, 10 at most | |
+| Space on the disk that downloads leave free | 100 MB | An online file that does not fit is refused, and the Drives page says why until there is room |
+| Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back. The tray icon and the Drives page ask |
+| A deletion that is still going on | until nothing is deleted for 1.5 seconds, at most 1 minute | That library's other changes wait too |
+| Files open in a program | sent up to 64 MB, once unchanged for 10 seconds | Larger ones are sent when they are closed |
+| One save | 200 files or 256 MB | The rest follows in the next one, so that a large upload shows up bit by bit |
+| Files sent side by side | 6 in each library, those over 1 MB one at a time | |
+| Libraries synced side by side | 3 | One large upload does not hold up the others |
+| Looking through a whole library for changes that Windows did not report | every 6 hours, and when Windows says it lost some | |
+| Asking what is locked | every 30 seconds | Someone else's lock shows up here that much later at most |
+| A document counts as open with nothing but Office's small file beside it | 30 seconds | After a crash that file stays behind, and must not lock the document for ever |
+| A lock that ran out while the document is open | taken again if it had lasted for more than 1 hour | One that ended sooner was ended by a person, and stays ended |
+| A change the server refused for a reason it had not announced | tried again after 5 minutes | Everything else is saved meanwhile |
+| A library that the server says is gone | taken away after 1 minute of the same answer | Files that were not sent stay here |
+| Files looked at when Explorer's menu opens | 100 | With more selected, the menu does not offer locks |
+| A new folder at the top of the main drive becomes a library | after 30 seconds under the same name, 2 minutes when it is empty | Nobody gets a library called "New folder" |
+| Sending the last changes before a drive is taken away | 60 seconds | What was not sent stays on this PC |
+| Looking for new libraries, and noticing that the server ended a sign-in | every 5 minutes, or at once from the tray menu | |
+| Server cannot be reached | tried again after 30, 60, 120 and then every 300 seconds | The tray icon fades. Downloaded files keep working |
+| No answer in the middle of a download | 60 seconds | The program that opened the file gets an error and can try again |
+| Listing a folder | 50 seconds | The same. Windows itself gives up after 60 |
+| Files downloading at once for "always keep on this device" | 3 | |
+| Downloaded blocks kept in memory | 64 MB | |
+
+There is no limit on the disk space that opened files use. Windows can free it from files that have not been used for a while, except those marked "always keep on this device".
+
+Files and folders that are only online do not go to the recycle bin when they are deleted. Explorer says so and asks first. The library's trash on the server still has them.
+
+## Where data is
+
+| Place | What | When it goes away |
+| --- | --- | --- |
+| `%AppData%\DrivesForSeafile\settings.json` | Settings: language, theme, window position | With the app |
+| `%AppData%\DrivesForSeafile\protected-accounts.dat` | Accounts: server, name, sign-in token, which drives are on. Encrypted for the Windows user. The password is never kept | With the app |
+| `%AppData%\DrivesForSeafile\state-<account>.db` | The synced tree of every library, folder listings, and library tokens, the last encrypted for the Windows user | When signing out, and with the app |
+| `%AppData%\DrivesForSeafile\logs*` | Logs. Never a password or token; the details of an error can name a file | With the app |
+| `%UserProfile%\DrivesForSeafile\<drive>\`, or the same in a folder that the person chose | The drives' files. Those not downloaded take no space | When the drive is turned off or signed out of, except files that never reached the server. Uninstalling removes what was not downloaded and Windows leaves the rest |
+
+Windows redirects `%AppData%` for a packaged app to a folder of the package's own. The app writes nothing anywhere else.
+
+How drives are placed and taken away:
+
+- The person chooses the folder in Settings, on an NTFS disk that stays in the PC and outside OneDrive and programs like it. Moving the drives makes them anew, so what was downloaded downloads again. A drive with unsent files stays where it is.
+- "Remove drives and files" in Settings signs out of every account and asks whether downloaded files go as well. It is in the app because Windows gives a packaged app no known chance to ask while it is uninstalled. Signing out of one account asks the same.
+- A folder with something in it that the app knows nothing about is never used for a drive, as after an earlier installation. The app names it and waits until it is moved or deleted, which it notices within half a minute.
+
+## What comes next
+
+1. **Share links** from Explorer's menu, and who has locked a file in Explorer's Status column.
+2. **Synced folders:** any folder on the PC with a library or a folder in one. Documents, Pictures, Videos and Desktop stay where they are.
+
+These rules are settled for synced folders:
+
+- No uninstall, sign-out or removal of drives deletes anything in a synced folder.
+- A sync that would empty a synced folder stops and asks, however few files are in it.
+- Folders that only point elsewhere, such as the hidden My Music, My Pictures and My Videos that Windows keeps in Documents, are never followed, never sent, and never reported as errors. A server folder with the same name is never written through one.
+- The same PC folder is never synced by two programs at once.

@@ -1,0 +1,67 @@
+> **Scope:** Building, checking and trying Drives for Seafile.
+> **Governs:** `Directory.Build.props`, `package.json`, `windows-build.json`, `DrivesForSeafileMSIX/**`, `tests/**`, `live-tests/**`
+
+# Drives for Seafile development
+
+## Prerequisites
+
+- Linux, with this repository and its submodules: clone with `--recurse-submodules`, or run `git submodule update --init`.
+- [lefthook](https://lefthook.dev) for the git hooks: run `lefthook install` once after cloning.
+- Node.js (22.12 or later, below 25) for the `npm run` commands, and Python 3.
+- Docker, for the .NET SDK when the one in `global.json` is not installed, and for the throwaway Seafile server.
+- The [shared Windows build tools](https://github.com/Dynamic-Solutions-Canada/windows-build-tools), which build and test on Windows from Linux.
+
+## Commands
+
+| Command | What it does | What it proves |
+| --- | --- | --- |
+| `npm test` | Runs the checks in `tests/` | The formats, names, syncing both ways and what is remembered are right, against made-up data. Part of it is a search: thousands of random changes on both sides, with files in use, crashes and lost connections, after which nothing may be lost and both sides must be the same |
+| `npm run test:live` | Starts a throwaway Seafile server and runs `live-tests/SeafileSync.Live.Tests` | The same code works with a real server |
+| `npm run test:live:windows` | Runs `live-tests/CloudDrives.Live.Tests` in a throwaway Windows VM session against that server | Drives work in real Windows: listing, reading, changing, the recycle bin, open files, offline, restart, uninstall. Not what the app's windows look like |
+| `npm run verify:desktop` | Debug compile on Windows | The app compiles, XAML included |
+| `npm run package:desktop:dev` | Signed package with the development identity | It packages. Not that it installs or runs |
+| `npm run install:desktop` | Builds that package, installs it on the PC and starts it | It installs and starts |
+| `npm run validate` | Formatting, notices, kit tag, gitignore, icons and texts, then `npm test` | The Linux side is in order |
+| `npm run format`, `npm run icons` | Rewrite formatting, and the icons from `assets/brand/` | |
+
+Before finishing a change, run `npm run validate`. Run `verify:desktop` when the app or `CloudDrives` changed, and the live test for the part you touched.
+
+The two live tests share one server and one of them removes the other's people, so run them one after the other.
+
+After a change to `SeafileSync/Sync/`, search longer than `npm test` does. These variables control it. `TEST_ONLY` and `SYNC_TEST_FIRST` also work for `test:live`:
+
+| Variable | Meaning |
+| --- | --- |
+| `SYNC_TEST_LIBRARIES` | How many random libraries to try |
+| `SYNC_TEST_FIRST` | The number of the first one. The same number always makes the same changes, so a failure can be repeated with that number and one library |
+| `TEST_ONLY` | Runs only the scenarios with this in their name. Several parts have a `\|` between them |
+| `TEST_PART` | `1/4` runs every fourth scenario, starting with the first, so that four runs side by side cover them all |
+| `TEST_LIMIT_SECONDS` | How long one scenario may take |
+
+For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. That suite has four groups: `DriveScenarios` for everyday use, `EditingScenarios` for changes, `LockScenarios` for locks and folder rights, and `SafetyScenarios` for everything that could lose a file, such as the app being ended, a server in trouble or a full disk. [data-safety.md](data-safety.md) says which check proves what.
+
+## The throwaway server
+
+`live-tests/seafile-server/server.sh up` starts Seafile Professional on this machine only, with passwords made up on first start. `server.sh down` deletes it with everything in it. A server without a licence allows three people, so tests remove those they add.
+
+**Never point a test at a server that holds anything real.**
+
+## Trying the app by hand
+
+Install the development package in a throwaway session of the test VM, as `live-tests/run-windows.sh` does, and check:
+
+- The first start invites you to add an account. A wrong address, a wrong password and a missing code each say so, and nothing typed is lost.
+- The main drive appears in Explorer within a few seconds, and files saved, renamed or deleted in it show up on the server's web page.
+- Deleting a folder with more than 500 files makes the tray icon and the Drives page ask. Both answers work.
+- The menu of a file, under "Show more options" as well, offers "Lock for others", then "Unlock". For a file that someone else locked it says so and cannot be chosen. After Exit it offers neither, and the app does not start.
+- Turning a department on and off adds and removes its drive.
+- Open, on the page and in the tray popup, opens the drive under its own name.
+- With the server stopped, the page and tray say so, and opened files still open. Starting it again, or Try again, brings it back.
+- With the sign-in ended on the server's web page, the app asks to sign in again, and the drives stay.
+- Exit, restart and an update keep the drives. Signing out takes them away.
+
+## Version and package
+
+`<Version>` in `Directory.Build.props` is the only version. `windows-build.json` configures the kit's packaging script. The manifest has a development identity until the name is reserved in the Store.
+
+These can never change once people have the app, because Windows or saved data knows it by them: the values at the top of `MainWindow.xaml.cs`, the data folder and startup task names, the start of the drives' IDs and the provider ID in `CloudDrives/SyncRoots.cs`, and the entropy in `AccountStore.cs`.
