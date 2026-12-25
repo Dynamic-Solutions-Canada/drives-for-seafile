@@ -1,0 +1,46 @@
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+
+namespace CloudDrives.Menu;
+
+/// <summary>Windows' interface for one command in Explorer. See IExplorerCommand in its documentation.</summary>
+[GeneratedComInterface]
+[Guid("a08ce4d0-fa25-44ab-b57c-c7b1c323e0b9")]
+internal partial interface IExplorerCommand
+{
+    [PreserveSig]
+    int GetTitle(nint items, out nint title);
+
+    [PreserveSig]
+    int GetIcon(nint items, out nint icon);
+
+    [PreserveSig]
+    int GetToolTip(nint items, out nint toolTip);
+
+    [PreserveSig]
+    int GetCanonicalName(out Guid name);
+
+    [PreserveSig]
+    int GetState(nint items, int mayBeSlow, out uint state);
+
+    [PreserveSig]
+    int Invoke(nint items, nint context);
+
+    [PreserveSig]
+    int GetFlags(out uint flags);
+
+    [PreserveSig]
+    int EnumSubCommands(out nint commands);
+}
+
+/// <summary>Windows' interface for making an object of a class. See IClassFactory in its documentation.</summary>
+[GeneratedComInterface]
+[Guid("00000001-0000-0000-c000-000000000046")]
+internal partial interface IClassFactory
+{
+    [PreserveSig]
+    int CreateInstance(nint outer, in Guid interfaceId, out nint instance);
+
+    [PreserveSig]
+    int LockServer(int isLocked);
+}
