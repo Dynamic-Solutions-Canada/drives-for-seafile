@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop3="http://schemas.microsoft.com/appx/manifest/desktop/windows10/3"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap com desktop desktop3 rescap">
+
+  <!-- A development identity. The Store one replaces it, from Partner Center's Product identity page (BRAND-6), once the
+       name is reserved. Signed dev builds are stamped with dev_identity from windows-build.json and the signing
+       certificate's publisher by the kit's build-msix.ps1. -->
+  <Identity
+    Name="TechnicallyReal.DrivesForSeafile"
+    Publisher="CN=DrivesForSeafileDevelopment"
+    Version="VERSION_PLACEHOLDER"
+    ProcessorArchitecture="ARCH_PLACEHOLDER" />
+
+  <Properties>
+    <DisplayName>Drives for Seafile</DisplayName>
+    <PublisherDisplayName>Dynamic Solutions (CA)</PublisherDisplayName>
+    <Logo>Images\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+    <!-- Keep in step with Microsoft.WindowsAppSDK in Directory.Packages.props. -->
+    <PackageDependency Name="Microsoft.WindowsAppRuntime.2" MinVersion="2.7.0.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <!-- Interface languages: keep in step with DrivesForSeafile/Classes/AppLanguages.cs and Localization/Catalogs/*.json
+       (npm run check:l10n). ms-resource:Resources/<Key> strings come from those catalogs; the
+       MSIX script indexes them into resources.pri. -->
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App"
+      Executable="DrivesForSeafile.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Drives for Seafile"
+        BackgroundColor="transparent"
+        Square150x150Logo="Images\Square150x150Logo.png"
+        Square44x44Logo="Images\Square44x44Logo.png"
+        Description="ms-resource:Resources/AppDescription">
+        <uap:SplashScreen Image="Images\SplashScreen.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Starts with Windows, because a file that isn't on the PC can only be opened while the app runs. -->
+        <!-- desktop: (not uap:) namespace - makeappx rejects uap: startup tasks for full-trust apps. -->
+        <desktop:Extension Category="windows.startupTask">
+          <desktop:StartupTask TaskId="DrivesForSeafileStartup" Enabled="true" DisplayName="Drives for Seafile" />
+        </desktop:Extension>
+
+        <!-- Makes Windows remove the drives when the app is uninstalled. The schema wants the handlers named, but the app
+             has none of the first four: that class ID belongs to nothing, and Windows goes on without them. The verb is
+             the command in Explorer's menu, in DrivesForSeafile/Services/ExplorerCommands.cs. -->
+        <desktop3:Extension Category="windows.cloudFiles">
+          <desktop3:CloudFiles IconResource="Images\StoreLogo.png">
+            <desktop3:CustomStateHandler Clsid="7B1C5E0A-3D52-4E0B-8F0B-5A8F2C64D913" />
+            <desktop3:ThumbnailProviderHandler Clsid="7B1C5E0A-3D52-4E0B-8F0B-5A8F2C64D913" />
+            <desktop3:ExtendedPropertyHandler Clsid="7B1C5E0A-3D52-4E0B-8F0B-5A8F2C64D913" />
+            <desktop3:BannersHandler Clsid="7B1C5E0A-3D52-4E0B-8F0B-5A8F2C64D913" />
+            <desktop3:CloudFilesContextMenus>
+              <desktop3:Verb Id="Lock" Clsid="B3E6D1F4-52C8-4A07-8E1B-97D40A6C2F35" />
+            </desktop3:CloudFilesContextMenus>
+          </desktop3:CloudFiles>
+        </desktop3:Extension>
+
+        <!-- Lets the running app answer for its menu command. While it is closed, Windows starts it with the argument, and
+             it only says that there is nothing to offer. -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="DrivesForSeafile.exe" Arguments="--explorer-menu" DisplayName="Drives for Seafile">
+              <com:Class Id="B3E6D1F4-52C8-4A07-8E1B-97D40A6C2F35" DisplayName="Lock" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

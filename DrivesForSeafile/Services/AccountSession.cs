@@ -1,0 +1,214 @@
+using System.IO;
+using System.Net.Http.Headers;
+using CloudDrives;
+using DrivesForSeafile.Classes;
+using SeafileSync.Drives;
+using SeafileSync.Http;
+using SeafileSync.Local;
+using SeafileSync.Web;
+using WinUIAppKit;
+using WinUIAppKit.Localization;
+
+namespace DrivesForSeafile.Services;
+
+/// <summary>A signed-in account while the app runs: its connection and its drives.</summary>
+public sealed class AccountSession : IAsyncDisposable
+{
+    /// <summary>
+    /// Windows' own picture of a network drive. The drives get the app's icon once there is a final one.
+    /// </summary>
+    private const string DriveIcon = @"%SystemRoot%\system32\imageres.dll,-33";
+
+    private readonly AccountStore _store;
+    private readonly SeafileHttp _http;
+    private readonly AccountClient _client;
+    private readonly StateDatabase _state;
+    private readonly AccountDrives _drives;
+
+    /// <summary>The folder this account's new drives are in, also while they are being moved to another.</summary>
+    private readonly string _drivesFolder;
+
+    /// <summary>True once <see cref="TakeDrivesAwayAsync"/> ended the drives, which can be done only once.</summary>
+    private bool _isTakenAway;
+
+    /// <param name="saved">The account.</param>
+    /// <param name="store">Where changes to it are saved.</param>
+    /// <param name="device">This computer.</param>
+    public AccountSession(SavedAccount saved, AccountStore store, Device device)
+    {
+        Saved = saved;
+        _store = store;
+        _http = Connect(new Uri(saved.Server));
+        _client = new AccountClient(_http, saved.Token);
+        _state = StateDatabase.Open(StatePath(saved.Id));
+        _drivesFolder = DrivesFolderIn(store.DrivesPlace);
+        _drives = new AccountDrives(_http, _client, _state, new AccountDrivesOptions
+        {
+            AccountId = saved.Id,
+            ParentFolder = _drivesFolder,
+            Icon = DriveIcon,
+            Device = device,
+            AccountName = saved.ServerId,
+            LabelOf = LabelOf,
+            IsOn = IsOn,
+        });
+        _drives.Changed += () => Changed?.Invoke();
+    }
+
+    /// <summary>Raised, on any thread, when the status, a library's state or the list of drives changes.</summary>
+    public event Action? Changed;
+
+    /// <summary>The folder every drive's own folder is in. Explorer shows the drives by name, not as this folder.</summary>
+    /// <param name="place">The folder that the person chose for it.</param>
+    public static string DrivesFolderIn(string place) => Path.Combine(place, SettingsManager.DataFolderName);
+
+    public SavedAccount Saved { get; }
+
+    public DrivesStatus Status => _drives.Status;
+
+    /// <summary>Every drive the account could have. Empty until the server first answers.</summary>
+    public IReadOnlyList<Drive> Drives => _drives.Available;
+
+    /// <summary>The libraries in a drive that there is something to say about at the moment.</summary>
+    public IEnumerable<LibraryState> StatesIn(Drive drive) => _drives.Libraries.Where(library => library.DriveKey == drive.Key);
+
+    /// <summary>Libraries in which so much was deleted here that the person has to agree before the server follows.</summary>
+    public IEnumerable<LibraryState> HeldDeletions => _drives.Libraries.Where(library => library.HoldsDeletions);
+
+    /// <summary>Makes a connection to a server.</summary>
+    public static SeafileHttp Connect(Uri server) => new(server, new ProductInfoHeaderValue(SettingsManager.DataFolderName, ShortVersion));
+
+    /// <summary>The version as three numbers, the only form a Seafile server accepts.</summary>
+    public static string ShortVersion => string.Join('.', AppEnvironment.Version.Split('.').Take(3));
+
+    public void Start() => _drives.Start();
+
+    /// <summary>A drive's name in Explorer.</summary>
+    public string LabelOf(Drive drive) =>
+        DriveLabels.For(drive, UiText.Get("drive.shared-with-me"), UiText.Get("drive.shared-with-all"), Saved.DriveSuffix);
+
+    public bool IsOn(Drive drive) => Saved.DriveChoices.GetValueOrDefault(drive.Key, drive.OnByDefault);
+
+    /// <summary>Turns a drive on or off. It appears or disappears shortly after.</summary>
+    public void SetOn(Drive drive, bool isOn)
+    {
+        // A new dictionary, because the drives read this one on another thread.
+        Saved.DriveChoices = new Dictionary<string, bool>(Saved.DriveChoices) { [drive.Key] = isOn };
+        _store.Save();
+        _drives.Refresh();
+    }
+
+    /// <summary>True once a drive that is on can be opened.</summary>
+    public bool IsShown(Drive drive) => _drives.IsShown(drive.Key);
+
+    /// <summary>Opens a drive in Explorer.</summary>
+    public void Open(Drive drive) => _drives.Open(drive.Key);
+
+    /// <summary>
+    /// The folder of a drive that is turned off, when files are left in it that never reached the server. Null otherwise.
+    /// </summary>
+    public string? FindLeftFolder(Drive drive) => _drives.FindLeftFolder(drive.Key);
+
+    /// <inheritdoc cref="AccountDrives.FindLeftOverFolders"/>
+    public IReadOnlyList<string> FindLeftOverFolders() => _drives.FindLeftOverFolders();
+
+    /// <summary>What keeps a drive that is turned on from being shown, until the person did something. Null otherwise.</summary>
+    public DriveObstacle? FindObstacle(Drive drive) => _drives.FindObstacle(drive.Key);
+
+    /// <inheritdoc cref="AccountDrives.IsDiskShort"/>
+    public bool IsDiskShort => _drives.IsDiskShort;
+
+    /// <summary>Whether a drive waits for the person to do something.</summary>
+    public bool HasObstacles => _drives.HasObstacles;
+
+    /// <summary>
+    /// Whether what is remembered about the account turned out to be damaged. Nothing syncs from then on until the account
+    /// is opened again, which starts from what both sides have.
+    /// </summary>
+    public bool IsStateDamaged => _state.IsDamaged;
+
+    /// <summary>The account's drives, for Explorer's menu.</summary>
+    internal AccountDrives Shown => _drives;
+
+    /// <summary>Checks the server now.</summary>
+    public void Refresh() => _drives.Refresh();
+
+    /// <summary>Deletes on the server what was deleted here.</summary>
+    public void AllowDeletions(LibraryState library) => _drives.AllowDeletions(library.DriveKey, library.LibraryId);
+
+    /// <summary>Shows again what was deleted here. The server still has it.</summary>
+    public Task UndoDeletionsAsync(LibraryState library) => _drives.UndoDeletionsAsync(library.DriveKey, library.LibraryId);
+
+    /// <summary>
+    /// Signs out: sends the last changes, takes every drive away, tells the server, and forgets what was remembered.
+    /// </summary>
+    /// <param name="keepDownloaded">Whether files that were downloaded stay as ordinary files.</param>
+    /// <returns>The folders in which files are left.</returns>
+    public async Task<IReadOnlyList<string>> SignOutAsync(bool keepDownloaded)
+    {
+        IReadOnlyList<string> left = await TakeDrivesAwayAsync(keepDownloaded);
+
+        try
+        {
+            await _client.SignOutAsync();
+        }
+        catch (SeafileException e)
+        {
+            // The server lists the computer until its token is ended there. That is no reason to stay signed in here.
+            NLog.LogManager.GetCurrentClassLogger().Info("The server was not told about the sign-out: {0}", e.Message);
+        }
+
+        _state.Dispose();
+        _http.Dispose();
+        File.Delete(StatePath(Saved.Id));
+        return left;
+    }
+
+    /// <summary>
+    /// Sends the last changes and takes every drive away. Nothing works after that except <see cref="DisposeAsync"/>. The
+    /// account opened anew shows the drives again.
+    /// </summary>
+    /// <param name="keepDownloaded">Whether files that were downloaded stay as ordinary files.</param>
+    /// <returns>The folders in which files are left.</returns>
+    public async Task<IReadOnlyList<string>> TakeDrivesAwayAsync(bool keepDownloaded)
+    {
+        await _drives.FinishAsync();
+        _isTakenAway = true;
+        await _drives.DisposeAsync();
+        return await Task.Run(() =>
+        {
+            IReadOnlyList<string> left = AccountDrives.RemoveAll(Saved.Id, _state, keepDownloaded);
+            RemoveEmptyFolder(_drivesFolder);
+            return left;
+        });
+    }
+
+    /// <summary>Removes the folder that the drives were in, unless another account's are, or files stayed.</summary>
+    private static void RemoveEmptyFolder(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                Directory.Delete(folder);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            NLog.LogManager.GetCurrentClassLogger().Info("The drives' empty folder stayed: {0}", e.Message);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_isTakenAway)
+        {
+            await _drives.DisposeAsync().ConfigureAwait(false);
+        }
+
+        _state.Dispose();
+        _http.Dispose();
+    }
+
+    private static string StatePath(string accountId) => Path.Combine(SettingsManager.DataDirectory, $"state-{accountId}.db");
+}

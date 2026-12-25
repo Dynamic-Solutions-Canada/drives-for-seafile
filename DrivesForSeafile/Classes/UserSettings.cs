@@ -1,0 +1,22 @@
+using WinUIAppKit.Theming;
+using WinUIAppKit.Windowing;
+
+namespace DrivesForSeafile.Classes;
+
+/// <summary>
+/// User settings, saved as settings.json by <see cref="SettingsManager"/>. The kit's store owns the file's
+/// <c>SchemaVersion</c>; never declare one here. Accounts are not in it: see <see cref="Services.AccountStore"/>.
+/// </summary>
+public sealed class UserSettings
+{
+    public AppThemeChoice AppTheme { get; set; }
+
+    /// <summary>Interface language identity (for example "fr-CA"), or null to follow Windows.</summary>
+    public string? Language { get; set; }
+
+    /// <summary>Start at sign-in. Registered once on first run; afterwards Windows' own state is the truth.</summary>
+    public bool Startup { get; set; } = true;
+
+    /// <summary>Last normal position and size of the window.</summary>
+    public WindowPlacement? Window { get; set; }
+}

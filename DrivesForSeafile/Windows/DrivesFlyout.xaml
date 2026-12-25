@@ -1,0 +1,38 @@
+<Window
+    x:Class="DrivesForSeafile.Windows.DrivesFlyout"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:l10n="using:WinUIAppKit.Localization"
+    Title="Drives for Seafile">
+    <Grid x:Name="WindowRoot" MaxHeight="640">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock l10n:Localize.Text="nav.drives" Margin="18,14,18,6" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+        <!-- A button per drive that is shown, built in code -->
+        <ScrollViewer Grid.Row="1">
+            <StackPanel x:Name="DrivesPanel" Padding="8,0,8,8" Spacing="2" />
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Padding="18,10,10,10" ColumnSpacing="12"
+              Background="{ThemeResource LayerOnAcrylicFillColorDefaultBrush}"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="1" Click="Manage_Click" l10n:Localize.Name="flyout.manage" AutomationProperties.AutomationId="ManageButton">
+                <StackPanel Style="{StaticResource IconLabelStyle}">
+                    <FontIcon Glyph="&#xE713;" Style="{StaticResource ButtonGlyphStyle}" />
+                    <TextBlock l10n:Localize.Text="flyout.manage" />
+                </StackPanel>
+            </Button>
+        </Grid>
+    </Grid>
+</Window>

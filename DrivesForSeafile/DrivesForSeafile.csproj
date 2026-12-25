@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <RootNamespace>DrivesForSeafile</RootNamespace>
+    <AssemblyName>DrivesForSeafile</AssemblyName>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <Configurations>Debug;Release</Configurations>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\DrivesForSeafile.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CloudDrives\CloudDrives.csproj" />
+    <ProjectReference Include="..\SeafileSync\SeafileSync.csproj" />
+    <!-- Shared tray, settings and window plumbing (git submodule) -->
+    <ProjectReference Include="..\external\winui-app-kit\WinUIAppKit\WinUIAppKit.csproj" />
+  </ItemGroup>
+
+  <!-- NuGet packages (versions in Directory.Packages.props) -->
+  <ItemGroup>
+    <!-- System.Drawing, for drawing the tray icon at its exact size -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <!-- WinUI 3; the manifest's Microsoft.WindowsAppRuntime dependency moves with it -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" />
+    <PackageReference Include="NLog" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="Resources\DrivesForSeafile.ico" />
+    <None Remove="Resources\DrivesForSeafile.png" />
+    <Content Include="Resources\DrivesForSeafile.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Resources\DrivesForSeafile.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Interface text: one JSON catalog per language, read by WinUIAppKit.Localization.UiText -->
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\Catalogs\*.json" LogicalName="DrivesForSeafile.Localization.%(Filename).json" />
+  </ItemGroup>
+
+  <!-- winui-app-kit's shared XAML: styles, the About page and the Settings rows -->
+  <Import Project="..\external\winui-app-kit\Xaml\WinUIAppKit.Xaml.projitems" Label="Shared" />
+
+  <!-- The shared "Our other apps" page (submodule) -->
+  <Import Project="..\external\promo\PromotedApps.projitems" Label="Shared" />
+</Project>

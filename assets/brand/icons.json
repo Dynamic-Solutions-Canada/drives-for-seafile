@@ -1,0 +1,9 @@
+{
+  "targets": {
+    "windows": {
+      "images": "DrivesForSeafileMSIX/Images",
+      "ico": "DrivesForSeafile/Resources/DrivesForSeafile.ico",
+      "tiles": false
+    }
+  }
+}
