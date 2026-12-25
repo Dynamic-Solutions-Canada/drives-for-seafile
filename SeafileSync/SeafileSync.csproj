@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything the app knows about talking to a Seafile server and keeping files in step with it. No
+       Windows calls and no user interface, so all of it is tested on Linux against a real server. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SeafileSync.Format.Tests" />
+    <InternalsVisibleTo Include="SeafileSync.Live.Tests" />
+    <InternalsVisibleTo Include="CloudDrives.Live.Tests" />
+  </ItemGroup>
+</Project>
