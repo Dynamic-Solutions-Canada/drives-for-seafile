@@ -12,6 +12,7 @@ The ways come from three places: this app's own design, the reported faults and 
 | What could happen | Protection | Check |
 | --- | --- | --- |
 | The app is ended, or Windows crashes, in the middle of a round | Each save is noted before it is sent, and each change here is written down only once it is made. The next round compares again | Quick: "stopping before any write to the state file", "stopping before any change to the folder". Windows: "ending the app at any moment loses nothing" |
+| The person pauses in the middle of a round | The round stops where it is and goes on later from what both sides have by then | Quick: "a round that is stopped at any point goes on later with the same result" and its neighbours, at every request, change and write. Windows: "a large upload stops for a pause and goes on after it" |
 | One step fails and the app goes on | The same | Quick: "going on after any write … failed", "going on after any change … failed" |
 | The connection is lost at any request | What was sent is found out by looking at the server's history, never by guessing | Quick: "losing the connection at any request", "a save whose answer was lost, and then more changes here", "… on a server that keeps no history", "many files are sent side by side, and trouble in between loses none". Server: "a connection lost just after saving" |
 | Someone else saves at the same moment | The server joins both, and the app takes over the result | Quick: "someone else saving at any moment". Server: "two computers saving at once" |
@@ -76,6 +77,7 @@ The ways come from three places: this app's own design, the reported faults and 
 | A program changes a file without a new date or size | Windows' own change number is compared as well | Windows: "changes that hide themselves are sent" |
 | A program keeps a file open for days | It is sent once its contents stay the same for a while | Windows: "a file that a program keeps open is sent as well" |
 | A file cannot be read or sent | The rest goes on, the file stays, and it is tried again | Quick: "a file that cannot be read holds nothing else up" |
+| Someone takes a file for safe that is only here, and wipes the PC or edits elsewhere | "Waiting changes" lists every file that the server does not have yet, and the status says that something waits instead of "Up to date" | Quick: `UnsentTests`. Windows: "what is not on the server yet is listed with the reason" |
 | Changes are made while the app is closed | They are found at the next start | Windows: "what is changed while the app is closed is sent later" |
 
 ## Taken away here

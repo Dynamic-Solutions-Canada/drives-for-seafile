@@ -19,12 +19,15 @@ Seafile has two Windows programs: one that shows libraries as a drive, and one t
 - **Files download when you open them:** a large library appears at once and takes no space. Mark a file or folder "Always keep on this device" to have it offline.
 - **Changes go both ways:** save, rename, move or delete in Explorer, and the server follows within seconds. A file changed in two places is kept twice, and deleting very many files at once waits for your answer.
 - **Nobody works in the same document at once:** opening a Word, Excel or PowerPoint file locks it for everyone else until you close it and your changes are on the server. Lock and unlock any file from its menu in Explorer. This needs a server with Seafile Professional.
+- **Share from Explorer:** right-click a file, folder or library for a link that anyone can open, with a password or an end date if you like. Older versions and the page on the website are in the same menu.
+- **See your photos before downloading them:** Explorer shows pictures of files that are only online.
+- **Know what is safe:** a list shows every change that hasn't reached the server yet, and why. Pause syncing for a while when you need the connection for something else.
 - **A new folder is a new library:** make one at the top of the Seafile drive.
 - **You decide where it is and what stays:** keep the drives on another disk, and choose what happens to downloaded files before you uninstall. Files that never reached the server always stay.
 - **Several accounts:** each with its own drives.
 - **Tells you what is wrong:** the tray icon shows when a server can't be reached or wants you to sign in again.
 
-Next come share links, and synced folders such as Documents and Desktop. [ARCHITECTURE.md](ARCHITECTURE.md) has the plan.
+Next come synced folders, such as Documents and Desktop. [ARCHITECTURE.md](ARCHITECTURE.md) has the plan.
 
 ## Requirements
 

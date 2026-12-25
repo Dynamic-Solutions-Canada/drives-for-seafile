@@ -38,7 +38,7 @@ After a change to `SeafileSync/Sync/`, search longer than `npm test` does. These
 | `TEST_PART` | `1/4` runs every fourth scenario, starting with the first, so that four runs side by side cover them all |
 | `TEST_LIMIT_SECONDS` | How long one scenario may take |
 
-For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. That suite has four groups: `DriveScenarios` for everyday use, `EditingScenarios` for changes, `LockScenarios` for locks and folder rights, and `SafetyScenarios` for everything that could lose a file, such as the app being ended, a server in trouble or a full disk. [data-safety.md](data-safety.md) says which check proves what.
+For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. That suite has five groups: `DriveScenarios` for everyday use, `EditingScenarios` for changes, `LockScenarios` for locks and folder rights, `ExplorerScenarios` for pictures, menu commands, pausing and the list of unsent files, and `SafetyScenarios` for everything that could lose a file, such as the app being ended, a server in trouble or a full disk. [data-safety.md](data-safety.md) says which check proves what.
 
 ## The throwaway server
 
@@ -54,6 +54,9 @@ Install the development package in a throwaway session of the test VM, as `live-
 - The main drive appears in Explorer within a few seconds, and files saved, renamed or deleted in it show up on the server's web page.
 - Deleting a folder with more than 500 files makes the tray icon and the Drives page ask. Both answers work.
 - The menu of a file, under "Show more options" as well, offers "Lock for others", then "Unlock". For a file that someone else locked it says so and cannot be chosen. After Exit it offers neither, and the app does not start.
+- "Share link…" opens a window in front of Explorer. The link works in a private browser window, and no longer after "Stop sharing". "Older versions" and "View on website" open the browser signed in.
+- A folder of photos shows pictures, and the files stay online.
+- Pausing from the tray menu changes the icon and its text. "Waiting changes" lists a file saved meanwhile, and is empty again after resuming.
 - Turning a department on and off adds and removes its drive.
 - Open, on the page and in the tray popup, opens the drive under its own name.
 - With the server stopped, the page and tray say so, and opened files still open. Starting it again, or Try again, brings it back.

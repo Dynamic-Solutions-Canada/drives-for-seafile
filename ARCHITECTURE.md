@@ -2,7 +2,7 @@
 
 Drives for Seafile shows the libraries of a Seafile server as drives in File Explorer. It is meant to replace both official Windows programs: SeaDrive, whose files download when they are opened, and the sync client, which keeps ordinary folders on the PC the same as folders on the server.
 
-**What works today:** drives, for reading and changing files, file locks, and choosing where drives are kept and how they are removed. Share links and synced folders are the next steps, in that order; see [What comes next](#what-comes-next).
+**What works today:** drives, for reading and changing files, file locks, share links, pictures of online files, a list of what is not sent yet, pausing, and choosing where drives are kept and how they are removed. Synced folders are the next step; see [What comes next](#what-comes-next).
 
 ## Parts
 
@@ -44,9 +44,23 @@ Files that a program keeps open, as Word does, are sent too once their contents 
 Only servers of the Professional edition have them. `RulesWatch` asks every 30 seconds, for all libraries at once, which files are locked and which folders have rights of their own.
 
 - **Opening an Office document locks it for everyone else.** Office puts a small file beside a document that is open, and `DocumentLocks` finds the document by it. The lock ends once the document is closed and its last changes are on the server, not before. After a crash the app notices that the document is not open any more and ends the lock.
-- **Explorer's menu locks and unlocks any file.** Such a lock stays until someone ends it, or the server does. The command runs in the app and not in Explorer (`CloudDrives/Menu/`). While the app is closed, Windows starts it for a few seconds only to hear that there is nothing to offer.
+- **Explorer's menu locks and unlocks any file.** Such a lock stays until someone ends it, or the server does. The command runs in the app and not in Explorer (`CloudDrives/Explorer/`). While the app is closed, Windows starts it for a few seconds only to hear that there is nothing to offer.
 - **A file that someone else locked opens read-only,** and cannot be renamed or deleted here (`ItemProtection`). The same goes for folders that may only be read.
 - **What was changed anyway waits.** `HeldChanges` keeps it out of the save, because the server refuses a save as a whole. It is sent when the lock ends, and kept as a second copy if the other person changed the file too.
+
+## What the app adds to Explorer
+
+`CloudDrives/Explorer/` has the commands in the menu and the maker of pictures. Explorer calls them in the app's own process, which the package manifest names, so a fault in them cannot take Explorer down.
+
+- **Commands in the menu:** locking, a link to share, a file's older versions, and the item's page on the website. The last three are for exactly one item, and the first of those also for a whole library. An item that was not sent yet is told apart: the app says so instead of asking the server for something it does not know.
+- **A link to share** opens a small window (`ShareWindow`). Anyone who has the link can open the item, without a password and without an end unless the person sets them. The server keeps one link for each item, so the window shows the one there is.
+- **The website opens signed in,** by an address that works once. It is never logged.
+- **Pictures of files that are only online** come from the server, so that nothing downloads (`ThumbnailSource`). Windows makes the picture itself once a file is here. A file that was changed here gets none from the server, because that one would show the old contents.
+
+## Pausing, and what is not sent yet
+
+- **A pause holds back what happens by itself:** sending, receiving, new libraries, and downloads for "always keep on this device". Opening files and folders goes on, and so do locks, because they protect what waits here. A round that is going on stops where it is, which is safe anywhere, as after a crash. Signing out or removing a drive during a pause still sends the last changes first.
+- **The list of what is not sent** is worked out each time from the synced tree and the folder (`LibrarySync.FindUnsentAsync`), like everything else that is shown. It only looks at folders in which something was noticed, so it may be asked every few seconds.
 
 ## Rules that protect files
 
@@ -106,6 +120,11 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | A change the server refused for a reason it had not announced | tried again after 5 minutes | Everything else is saved meanwhile |
 | A library that the server says is gone | taken away after 1 minute of the same answer | Files that were not sent stay here |
 | Files looked at when Explorer's menu opens | 100 | With more selected, the menu does not offer locks |
+| Pictures asked from the server side by side | 4, each for 30 seconds at most | The rest wait. A file whose picture does not come keeps its icon |
+| Sizes of those pictures | 256 or 1024 pixels | The server keeps every size it was asked for, so it is not asked for others |
+| A pause | 1 hour, 8 hours, or until resumed. It outlasts a restart | The tray icon, its text and the Drives page show it |
+| Files listed under "Waiting changes" | 200, those that need the person first | The number of the others is given |
+| Links to share | One for each item, set by the server. No password and no end unless chosen | An expired link is replaced when a new one is made |
 | A new folder at the top of the main drive becomes a library | after 30 seconds under the same name, 2 minutes when it is empty | Nobody gets a library called "New folder" |
 | Sending the last changes before a drive is taken away | 60 seconds | What was not sent stays on this PC |
 | Looking for new libraries, and noticing that the server ended a sign-in | every 5 minutes, or at once from the tray menu | |
@@ -123,7 +142,7 @@ Files and folders that are only online do not go to the recycle bin when they ar
 
 | Place | What | When it goes away |
 | --- | --- | --- |
-| `%AppData%\DrivesForSeafile\settings.json` | Settings: language, theme, window position | With the app |
+| `%AppData%\DrivesForSeafile\settings.json` | Settings: language, theme, window position, until when syncing is paused | With the app |
 | `%AppData%\DrivesForSeafile\protected-accounts.dat` | Accounts: server, name, sign-in token, which drives are on. Encrypted for the Windows user. The password is never kept | With the app |
 | `%AppData%\DrivesForSeafile\state-<account>.db` | The synced tree of every library, folder listings, and library tokens, the last encrypted for the Windows user | When signing out, and with the app |
 | `%AppData%\DrivesForSeafile\logs*` | Logs. Never a password or token; the details of an error can name a file | With the app |
@@ -139,8 +158,8 @@ How drives are placed and taken away:
 
 ## What comes next
 
-1. **Share links** from Explorer's menu, and who has locked a file in Explorer's Status column.
-2. **Synced folders:** any folder on the PC with a library or a folder in one. Documents, Pictures, Videos and Desktop stay where they are.
+1. **Synced folders:** any folder on the PC with a library or a folder in one. Documents, Pictures, Videos and Desktop stay where they are. Files and folders to leave out come with it.
+2. **Who has locked a file,** in Explorer's Status column.
 
 These rules are settled for synced folders:
 

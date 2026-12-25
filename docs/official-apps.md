@@ -64,17 +64,14 @@ Known from the official programs and not tried here, or not solved.
 
 ## What they have and this app does not
 
+Built since this list was made: share links, older versions of a file, pictures without downloading, pausing, and a list of what waits to be sent.
+
 "Most wanted" means that their users ask for it, whether they have it or not.
 
 | Feature | Who has it | Suggestion |
 | --- | --- | --- |
-| Share links from Explorer's menu | both | **Next.** Already agreed |
 | Syncing ordinary folders | sync client | **Next.** Already agreed |
-| Pictures' thumbnails without downloading them | SeaDrive | Soon: folders of photos are hard to use without |
-| A list of what is waiting to be sent, and why | neither, most wanted | Soon: it belongs with "is my file safe yet?" |
-| Pause | sync client, most wanted for SeaDrive | Soon: small |
 | Files and folders to leave out, such as `node_modules` | sync client, with `seafile-ignore.txt` in the library. Most wanted for SeaDrive | With synced folders. Read the same file, so that both programs leave out the same |
-| Older versions of a file from Explorer's menu | both, by opening the website | With share links: small |
 | Who has locked a file | sync client | In Explorer's Status column |
 | Push connection: news from the server at once instead of every 30 seconds | both, when the server offers it | Later: also makes locks show up at once |
 | Search on the server | both, on Professional servers | Later |
@@ -84,7 +81,7 @@ Known from the official programs and not tried here, or not solved.
 | Signing in through the browser (single sign-on) | both | Before others use the app: many organisations sign in no other way |
 | A server with a certificate that Windows does not trust | both, by turning the check off | Not planned: install the certificate in Windows instead |
 | A proxy of its own | both | Not planned: Windows' proxy setting is used |
-| Deleting everything on a lost PC from the server | both | To decide: it deletes files because a server says so |
+| Deleting everything on a lost PC from the server | both | Not planned: decided in December 2026. It would delete files because a server says so |
 | Settings made by an administrator | both | When an organisation asks |
 | Browsing files without syncing them | sync client | Not needed: the drives do this |
 | A limit on the space that opened files use | SeaDrive | Not planned: Windows frees space itself, if Storage Sense turns out to work |

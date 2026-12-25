@@ -26,8 +26,10 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | Taking drives and libraries away without losing files | `CloudDrives/DriveRemoval.cs`, `LeftBehind.cs`; what the app asks first in `DrivesForSeafile/Controls/RemovalDialog.cs` |
 | Where drives are kept, and folders that are in the way | `CloudDrives/DrivePlace.cs` |
 | Answering Windows | `CloudDrives/DriveConnection.cs`, `Question.cs`; refusing downloads on a full disk in `DiskRoom.cs` |
-| Commands in Explorer's menu | `CloudDrives/Menu/`; the app's texts and class IDs for them in `DrivesForSeafile/Services/ExplorerCommands.cs` |
-| Things on their way to another library | `CloudDrives/MovedItems.cs` |
+| Commands in Explorer's menu, and pictures of online files | `CloudDrives/Explorer/`; the app's texts and class IDs for them in `DrivesForSeafile/Services/ExplorerCommands.cs` |
+| Links to share, pictures and website pages of single files | `SeafileSync/Web/ItemClient.cs`; the window in `DrivesForSeafile/Windows/ShareWindow.xaml(.cs)` |
+| What is not on the server yet, and why | `SeafileSync/Sync/UnsentList.cs`; the page in `DrivesForSeafile/Pages/WaitingPage.xaml(.cs)` |
+| Things on their way to another library | `SeafileSync/Sync/MovedItems.cs`; looking for them in `CloudDrives/MovedPlaces.cs` |
 | Looking at and changing files here | `CloudDrives/PlaceholderFolder.cs`, `PlaceholderFolder.Filled.cs`, `OpenedItem.cs`, `Placeholders.cs`; files that are open in `FilesInUse.cs` |
 | Noticing changes, and keeping files on the device | `CloudDrives/ChangeWatcher.cs`, `KeptFiles.cs` |
 | Registering drives with Explorer, and refusing changes in them | `CloudDrives/SyncRoots.cs`, `FolderProtection.cs` |
@@ -49,7 +51,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 - **Windows takes one answer per question about a folder.** It has to hold every item, also when there are thousands.
 - **What this app does itself raises none of Windows' questions,** so moving a folder with online files out of a drive from inside the app leaves files nobody can open.
 - **Registering a drive fails now and then for no reason;** `SyncRoots` tries again. A drive can only be registered by an installed package, never by a program started from a folder.
-- **A command in Explorer's menu has the same class ID in three places:** the package manifest twice, and the code. Windows waits for its answers while the menu opens, so they come from memory and never from the server.
+- **A command in Explorer's menu has the same class ID in three places,** and so has the maker of pictures: the package manifest twice, and the code. The Windows tests have a manifest of their own. Windows waits for its answers while the menu opens, so they come from memory and never from the server.
 - **Taking a drive away deletes everything in it that is not downloaded.** Never do it because something is missing from an answer.
 - **`AccountService` belongs to the interface's thread.** `AccountDrives` does its work on its own and raises `Changed` from any thread.
 - Drive labels are "Seafile" and "Seafile - <department>", never with the person's, the server's or the app's name.
