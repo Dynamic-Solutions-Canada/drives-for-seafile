@@ -1,0 +1,16 @@
+<Project>
+  <!-- Central package management (PLAT-5): the family's shared versions come from winui-app-kit and
+       are never overridden here. This app's own packages are below. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <Import Project="$(MSBuildThisFileDirectory)external/winui-app-kit/build/WinUIAppKit.Packages.props" />
+
+  <ItemGroup>
+    <!-- What each drive showed last, and folder records already fetched (SeafileSync/Local/StateDatabase.cs). -->
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <!-- Generates the Cloud Files declarations from Microsoft's own metadata, so none are typed by hand. -->
+    <PackageVersion Include="Microsoft.Windows.CsWin32" Version="0.3.382" />
+  </ItemGroup>
+</Project>

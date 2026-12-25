@@ -1,0 +1,23 @@
+{
+  "project": "DrivesForSeafile/DrivesForSeafile.csproj",
+  "package_script": "external/winui-app-kit/build/build-msix.ps1",
+  "msix_dir": "DrivesForSeafileMSIX",
+  "manifest_strings": {
+    "catalog_dir": "DrivesForSeafile/Localization/Catalogs"
+  },
+  "package_output": "DrivesForSeafileMSIX/bin/msix-output",
+  "certificate": ".windows-build/signing.pfx",
+  "version_file": "Directory.Build.props",
+  "dev_identity": "TechnicallyReal.DrivesForSeafile",
+  "signing": "shared-dev",
+  "trusted_certificate": true,
+  "localization": {
+    "catalog_dir": "DrivesForSeafile/Localization/Catalogs",
+    "extra_key_patterns": [
+      "DescriptionKey\\s*=\\s*\"([^\"]+)\""
+    ]
+  },
+  "notices": {
+    "product_name": "Drives for Seafile"
+  }
+}

@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="DrivesForSeafile/DrivesForSeafile.csproj" />
+  <Project Path="CloudDrives/CloudDrives.csproj" />
+  <Project Path="SeafileSync/SeafileSync.csproj" />
+  <Project Path="external/winui-app-kit/WinUIAppKit/WinUIAppKit.csproj" />
+</Solution>
