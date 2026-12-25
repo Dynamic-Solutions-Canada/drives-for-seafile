@@ -77,6 +77,15 @@ public sealed class LibrarySync : IDisposable
     /// <summary>The folders to look at in the next round. Null for all of them, as after a start.</summary>
     private HashSet<string>? _noticed;
 
+    /// <summary>Where the round that is going on looks. Empty when none is, and null when it looks at every folder.</summary>
+    private HashSet<string>? _underWay = [];
+
+    /// <summary>What was last found out to be unsent. See <see cref="FindUnsentAsync"/>.</summary>
+    private volatile IReadOnlyList<UnsentItem> _unsent = [];
+
+    /// <summary>Whether the last round held deletions back.</summary>
+    private volatile bool _holdsDeletions;
+
     /// <summary>When the whole folder was last looked through, as a timestamp of the clock.</summary>
     private long _lookedAtAll;
 
@@ -87,6 +96,9 @@ public sealed class LibrarySync : IDisposable
     private volatile IReadOnlySet<string> _heldFolders = new HashSet<string>();
 
     private volatile ChangeRules _rules = ChangeRules.None;
+
+    /// <summary>What the last round went by, which includes what the server refused without having named a rule.</summary>
+    private volatile ChangeRules? _applied;
 
     /// <summary>What the server refused although its rules did not say so, and until when that is believed.</summary>
     private readonly Dictionary<string, (bool IsLock, DateTimeOffset Until)> _refused = new(StringComparer.OrdinalIgnoreCase);
@@ -251,6 +263,46 @@ public sealed class LibrarySync : IDisposable
         }
     }
 
+    /// <summary>
+    /// Lists what changed here and is not on the server yet, without asking the server. Only folders in which something was
+    /// noticed are looked at, so it is quick when there is nothing.
+    /// </summary>
+    /// <param name="patience">How long to wait while the folder is being changed. After that the last list is given again.</param>
+    /// <param name="cancellation">Stops it.</param>
+    public async Task<IReadOnlyList<UnsentItem>> FindUnsentAsync(TimeSpan patience, CancellationToken cancellation = default)
+    {
+        if (FindUnsentFolders() is { Count: 0 })
+        {
+            return _unsent = [];
+        }
+
+        if (!await _gate.WaitAsync(patience, cancellation).ConfigureAwait(false))
+        {
+            return _unsent;
+        }
+
+        try
+        {
+            // Asked for once more, because a round may just have ended.
+            LocalScan scan = LocalScan.Run(_local, _synced, FindUnsentFolders());
+
+            if (scan.Missing.Count == 0 || _local.IsIntact)
+            {
+                _unsent = UnsentList.From(scan, new HeldChanges(_applied ?? _rules, _synced), _uploads.Reasons, _holdsDeletions);
+            }
+
+            return _unsent;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return _unsent;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Lists a folder that is being opened for the first time, and shows its contents.</summary>
     /// <param name="key">The folder's key, or <see cref="SyncedTree.Top"/>.</param>
     /// <param name="listing">Shows the contents. No round comes between that and the folder counting as listed.</param>
@@ -320,6 +372,7 @@ public sealed class LibrarySync : IDisposable
         {
             SyncResult result = await RunAsync(headId, folders, cancellation).ConfigureAwait(false);
             _isUnfinished = !result.IsComplete;
+            _holdsDeletions = result.HeldDeletions > 0;
 
             if (_isUnfinished)
             {
@@ -336,6 +389,7 @@ public sealed class LibrarySync : IDisposable
         }
         finally
         {
+            EndNotices();
             _round.Release();
         }
     }
@@ -346,7 +400,8 @@ public sealed class LibrarySync : IDisposable
         LocalScan scan;
         int received;
         int waiting;
-        HeldChanges held = new(CurrentRules(), _synced);
+        _applied = CurrentRules();
+        HeldChanges held = new(_applied, _synced);
 
         await EnterAsync(cancellation).ConfigureAwait(false);
 
@@ -611,7 +666,25 @@ public sealed class LibrarySync : IDisposable
             HashSet<string>? taken = _clock.GetElapsedTime(_lookedAtAll) >= LookAtAllEvery ? null : _noticed;
             _noticed = [];
             taken?.UnionWith(_heldFolders);
+            _underWay = taken is null ? null : [.. taken];
             return taken;
+        }
+    }
+
+    private void EndNotices()
+    {
+        lock (_noticesLock)
+        {
+            _underWay = [];
+        }
+    }
+
+    /// <summary>The folders in which something may be unsent. Null for all of them.</summary>
+    private HashSet<string>? FindUnsentFolders()
+    {
+        lock (_noticesLock)
+        {
+            return _noticed is null || _underWay is null ? null : [.. _noticed, .. _underWay, .. _heldFolders];
         }
     }
 

@@ -57,7 +57,8 @@ internal sealed class HeldChanges(ChangeRules rules, SyncedTree synced)
 
     private bool IsHeld(LocalNode node) => (node.IsMoved && HoldsMove(node)) || ((node.IsNew || node.IsChanged) && HoldsContents(node));
 
-    private bool IsRefused(SyncedItem gone) => !rules.IsEmpty && synced.PathOf(gone.Key) is { } path && !rules.MayDelete(path);
+    /// <summary>Whether the rules do not let something be deleted.</summary>
+    public bool IsRefused(SyncedItem gone) => !rules.IsEmpty && synced.PathOf(gone.Key) is { } path && !rules.MayDelete(path);
 
     private bool MayChange(long key) => synced.PathOf(key) is not { } path || rules.MayChange(path);
 

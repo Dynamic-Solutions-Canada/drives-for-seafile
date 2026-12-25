@@ -16,6 +16,8 @@ return await Harness.RunAsync(
     .. PlaceTests.All,
     .. StopTests.All,
     .. DocumentTests.All,
+    .. UnsentTests.All,
+    .. PauseTests.All,
     .. MovedTests.All,
     .. ItemTests.All,
 ]);

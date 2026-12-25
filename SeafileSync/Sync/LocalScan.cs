@@ -109,6 +109,10 @@ internal sealed class LocalScan
             : null;
     }
 
+    /// <summary>Where something that is gone was, in words for a person: by the last known name when its folder is gone too.</summary>
+    public string PlaceOf(SyncedItem gone) =>
+        PathOf(gone.Parent) is { } folder ? LibraryTree.Join(folder, gone.Name) : _synced.PathOf(gone.Key) ?? gone.Name;
+
     /// <summary>What was seen in a place, ignoring capital letters, or null.</summary>
     public LocalNode? FindAt(string path) => _nodes.Find(node => node.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
 

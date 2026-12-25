@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SeafileSync.Contents;
 using SeafileSync.Http;
 using SeafileSync.Local;
@@ -44,6 +45,14 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
 
     private readonly FileSender _sender = new(client);
 
+    /// <summary>What there is to say about each file of the round that is going on, or of the last one, by path.</summary>
+    private volatile ConcurrentDictionary<string, UnsentReason> _reasons = [];
+
+    /// <summary>
+    /// How sending goes, by path: which files are being sent, and which could not be. This may be asked from any thread.
+    /// </summary>
+    public IReadOnlyDictionary<string, UnsentReason> Reasons => _reasons;
+
     /// <summary>Sends files, up to as much as one round may save.</summary>
     /// <param name="files">The files with contents that the server may not have.</param>
     /// <param name="rootId">The library's top folder in the state the server is in.</param>
@@ -51,6 +60,7 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
     /// <exception cref="SeafileException">The server cannot be reached or refuses. Files that merely have to wait do not cause it.</exception>
     public async Task<UploadedFiles> SendAsync(IReadOnlyList<LocalNode> files, string rootId, CancellationToken cancellation)
     {
+        _reasons = new(StringComparer.OrdinalIgnoreCase);
         Batch batch = new();
         bool hasSpace = await HasSpaceAsync(files, cancellation).ConfigureAwait(false);
         bool hasMore = false;
@@ -121,19 +131,33 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
 
     private async Task<Outcome> TrySendAsync(LocalNode node, string rootId, bool hasSpace, CancellationToken cancellation)
     {
+        ConcurrentDictionary<string, UnsentReason> reasons = _reasons;
+        string path = node.Path;
+        reasons[path] = UnsentReason.Sending;
+
         try
         {
-            return await SendAsync(node, rootId, hasSpace, cancellation).ConfigureAwait(false);
+            Outcome outcome = await SendAsync(node, rootId, hasSpace, cancellation).ConfigureAwait(false);
+            reasons[path] = outcome.File is null ? UnsentReason.InUse : UnsentReason.InLine;
+            return outcome;
         }
         catch (SeafileException e) when (e.Error == SeafileError.QuotaExceeded)
         {
             // The rest of the round goes on: a smaller file may still fit, and deletions make room.
+            reasons[path] = UnsentReason.NoSpace;
             return new Outcome(node) { NoSpace = true };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // The file could not be read, so it waits. Trouble with the server is never one of these.
+            reasons[path] = UnsentReason.InUse;
             return new Outcome(node);
+        }
+        catch
+        {
+            // Stopped, or the server is in trouble. The file has nothing to do with it.
+            reasons[path] = UnsentReason.InLine;
+            throw;
         }
     }
 
