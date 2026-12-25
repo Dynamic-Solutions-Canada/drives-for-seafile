@@ -1,5 +1,3 @@
-using System.Net.Http.Headers;
-using System.Text.Json.Serialization.Metadata;
 using SeafileSync.Http;
 
 namespace SeafileSync.Web;
@@ -12,10 +10,12 @@ namespace SeafileSync.Web;
 /// <param name="signInToken">The token from <see cref="SignInAsync"/>, or null before signing in.</param>
 public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
 {
+    private readonly WebRequests _web = new(http, signInToken);
+
     /// <summary>Asks what the server is, which also shows that the address really leads to a Seafile server.</summary>
     public async Task<ServerInfo> GetServerInfoAsync(CancellationToken cancellation = default)
     {
-        ServerInfoAnswer answer = await GetAsync("api2/server-info/", WebJson.Default.ServerInfoAnswer, cancellation).ConfigureAwait(false);
+        ServerInfoAnswer answer = await _web.GetAsync("api2/server-info/", WebJson.Default.ServerInfoAnswer, cancellation).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(answer.Version))
         {
@@ -74,7 +74,7 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
 
     public async Task<Account> GetAccountAsync(CancellationToken cancellation = default)
     {
-        AccountAnswer answer = await GetAsync("api2/account/info/", WebJson.Default.AccountAnswer, cancellation).ConfigureAwait(false);
+        AccountAnswer answer = await _web.GetAsync("api2/account/info/", WebJson.Default.AccountAnswer, cancellation).ConfigureAwait(false);
         string id = answer.Email ?? string.Empty;
         return new Account(id, answer.Name ?? id, answer.ContactEmail ?? string.Empty);
     }
@@ -82,7 +82,7 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
     /// <summary>Lists every library the account can open, once for each way it can see it.</summary>
     public async Task<IReadOnlyList<Library>> GetLibrariesAsync(CancellationToken cancellation = default)
     {
-        LibraryAnswer[] answers = await GetAsync("api2/repos/", WebJson.Default.LibraryAnswerArray, cancellation).ConfigureAwait(false);
+        LibraryAnswer[] answers = await _web.GetAsync("api2/repos/", WebJson.Default.LibraryAnswerArray, cancellation).ConfigureAwait(false);
         return [.. answers.Select(ToLibrary).OfType<Library>()];
     }
 
@@ -91,7 +91,7 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
     {
         try
         {
-            DepartmentAnswer[] answers = await GetAsync("api/v2.1/departments/", WebJson.Default.DepartmentAnswerArray, cancellation).ConfigureAwait(false);
+            DepartmentAnswer[] answers = await _web.GetAsync("api/v2.1/departments/", WebJson.Default.DepartmentAnswerArray, cancellation).ConfigureAwait(false);
             return [.. answers.Select(answer => new Department(answer.Id, answer.Name ?? string.Empty))];
         }
         catch (SeafileException e) when (e.Error is SeafileError.PermissionDenied or SeafileError.NotFound)
@@ -108,7 +108,7 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
     public async Task<string> GetLibraryTokenAsync(string libraryId, CancellationToken cancellation = default)
     {
         string path = "api2/repo-tokens/?repos=" + Uri.EscapeDataString(libraryId);
-        Dictionary<string, string> tokens = await GetAsync(path, WebJson.Default.DictionaryStringString, cancellation).ConfigureAwait(false);
+        Dictionary<string, string> tokens = await _web.GetAsync(path, WebJson.Default.DictionaryStringString, cancellation).ConfigureAwait(false);
 
         return tokens.TryGetValue(libraryId, out string? token)
             ? token
@@ -120,9 +120,9 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
     /// <exception cref="SeafileException">The server does not let this account make any, or there is no space left.</exception>
     public async Task<string> CreateLibraryAsync(string name, CancellationToken cancellation = default)
     {
-        using HttpRequestMessage request = Request(HttpMethod.Post, "api2/repos/");
-        request.Content = new FormUrlEncodedContent([KeyValuePair.Create("name", name)]);
-        NewLibraryAnswer answer = await http.SendForJsonAsync(request, WebJson.Default.NewLibraryAnswer, cancellation).ConfigureAwait(false);
+        NewLibraryAnswer answer = await _web
+            .SendAsync(HttpMethod.Post, "api2/repos/", [KeyValuePair.Create("name", name)], WebJson.Default.NewLibraryAnswer, cancellation)
+            .ConfigureAwait(false);
 
         return Guid.TryParseExact(answer.RepoId, "D", out _)
             ? answer.RepoId
@@ -130,29 +130,8 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
     }
 
     /// <summary>Ends the sign-in on the server, so its token stops working.</summary>
-    public async Task SignOutAsync(CancellationToken cancellation = default)
-    {
-        using HttpRequestMessage request = Request(HttpMethod.Post, "api2/logout-device/");
-        await http.SendForBytesAsync(request, cancellation).ConfigureAwait(false);
-    }
-
-    private async Task<T> GetAsync<T>(string path, JsonTypeInfo<T> type, CancellationToken cancellation)
-    {
-        using HttpRequestMessage request = Request(HttpMethod.Get, path);
-        return await http.SendForJsonAsync(request, type, cancellation).ConfigureAwait(false);
-    }
-
-    private HttpRequestMessage Request(HttpMethod method, string path)
-    {
-        HttpRequestMessage request = new(method, new Uri(http.Server, path));
-
-        if (signInToken is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Token", signInToken);
-        }
-
-        return request;
-    }
+    public Task SignOutAsync(CancellationToken cancellation = default) =>
+        _web.SendAsync(HttpMethod.Post, "api2/logout-device/", cancellation);
 
     /// <summary>Turns a listed library into ours, or null when the entry is incomplete.</summary>
     private static Library? ToLibrary(LibraryAnswer answer)

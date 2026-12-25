@@ -19,12 +19,22 @@ These use the header `Authorization: Token <token>`, except the first two.
 | `GET api2/repo-tokens/?repos=<id>` | A token for one library's sync requests |
 | `POST api2/repos/` with `name` | Making a new library. The answer has its ID as `repo_id` |
 | `POST api2/logout-device/` | Signing out, which also ends the library tokens |
+| `GET api/v2.1/share-links/?repo_id=<id>&path=/<path>` | The links to share that this account made for an item, with their password and end |
+| `POST api/v2.1/share-links/` with `repo_id`, `path`, and `password` and `expire_days` if wanted | Making one |
+| `DELETE api/v2.1/share-links/<token>/` | Ending one. Doing it twice does no harm |
+| `GET api2/repos/<id>/thumbnail/?p=/<path>&size=<pixels>` | A small picture of a file, mostly as JPEG |
+| `POST api2/client-login/` | A token that signs a browser in once, as `/client-login/?token=<token>&next=<page>` |
 
 - A wrong name or password is answered with 400, not 401.
 - When the account needs an authenticator code, the answer has the header `X-Seafile-OTP: required`. The same request is sent again with the code in a header of that name. A wrong code gets the same answer as a missing one.
 - A sign-in ended on the server is answered with 401 from then on.
 - A server may send visitors on to another address. The app follows that for `api2/server-info/` only, five times at most and never from https to http, and then uses the address it ended at. No other request is sent on, because it carries a password or token.
 - Signing in twice from one computer gives one sign-in: the server knows it by the computer's ID.
+- In the requests for share links a folder's path ends in a slash, and a whole library is `/`. Without the slash the server looks for a file.
+- There can be one link for each item. Asking for a second is refused with 400, also when the first has expired. For 400 the server gives the reason in `error_msg`, in words that are fit for the person, such as "Password is too short."
+- A link that was ended still answers with 200: the page says that it does not exist.
+- A file of which the server makes no picture, a damaged one and a missing one all get 400.
+- A file's page is `/lib/<library>/file/<path>`, a folder's `/library/<library>/-/<path>/`, and a file's older versions are at `/repo/file_revisions/<library>/?p=/<path>`.
 
 ## Library requests
 

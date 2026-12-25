@@ -68,6 +68,12 @@ public sealed class SeafileException : Exception
     /// <summary>What in the library the server objects to, when it says so, with forward slashes. Otherwise null.</summary>
     public string? Item { get; init; }
 
+    /// <summary>
+    /// The server's own words for why it refused, in its language, when it gave any. They can name files, so they are for
+    /// the person and never for the log.
+    /// </summary>
+    public string? Reason { get; init; }
+
     /// <summary>Where the server says that what was asked for is now, when it sent a redirect. Otherwise null.</summary>
     public Uri? MovedTo { get; init; }
 

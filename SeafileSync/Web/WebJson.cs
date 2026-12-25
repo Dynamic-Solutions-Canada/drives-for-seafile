@@ -4,6 +4,9 @@ namespace SeafileSync.Web;
 
 // The web interface's answers, holding only the fields that are used.
 
+/// <summary>Why a request was refused, in the server's own words.</summary>
+internal sealed record RefusalAnswer(string? ErrorMsg);
+
 internal sealed record TokenAnswer(string? Token);
 
 internal sealed record ServerInfoAnswer(string? Version, string[]? Features);
@@ -13,6 +16,8 @@ internal sealed record AccountAnswer(string? Email, string? Name, string? Contac
 internal sealed record DepartmentAnswer(int Id, string? Name);
 
 internal sealed record NewLibraryAnswer(string? RepoId);
+
+internal sealed record ShareLinkAnswer(string? Token, string? Link, string? Password, string? ExpireDate, bool IsExpired);
 
 internal sealed record LibraryAnswer
 {
@@ -50,5 +55,8 @@ internal sealed record LibraryAnswer
 [JsonSerializable(typeof(DepartmentAnswer[]))]
 [JsonSerializable(typeof(LibraryAnswer[]))]
 [JsonSerializable(typeof(NewLibraryAnswer))]
+[JsonSerializable(typeof(ShareLinkAnswer))]
+[JsonSerializable(typeof(ShareLinkAnswer[]))]
+[JsonSerializable(typeof(RefusalAnswer))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal sealed partial class WebJson : JsonSerializerContext;

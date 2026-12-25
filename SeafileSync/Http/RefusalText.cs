@@ -1,3 +1,6 @@
+using System.Text.Json;
+using SeafileSync.Web;
+
 namespace SeafileSync.Http;
 
 /// <summary>
@@ -36,6 +39,21 @@ internal static class RefusalText
         }
 
         return (line.Contains(WebsiteOnly, StringComparison.Ordinal) ? SeafileError.WebsiteOnly : SeafileError.PermissionDenied, null);
+    }
+
+    /// <summary>Reads why the web interface did not accept a request, in its own words. Null when it does not say.</summary>
+    /// <param name="text">What came with the refusal.</param>
+    public static string? ReadReason(string text)
+    {
+        try
+        {
+            string? reason = JsonSerializer.Deserialize(text, WebJson.Default.RefusalAnswer)?.ErrorMsg;
+            return string.IsNullOrWhiteSpace(reason) ? null : reason;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static string? Between(string line, string start, string end) =>

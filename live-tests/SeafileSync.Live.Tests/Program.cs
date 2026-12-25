@@ -7,6 +7,7 @@ int[] results = await Task.WhenAll(
     Harness.RunAsync(new AccountScenarios(server).All),
     Harness.RunAsync(new LibraryScenarios(server).All),
     Harness.RunAsync(new SyncScenarios(server).All),
+    Harness.RunAsync(new ItemScenarios(server).All),
     Harness.RunAsync(new SavingScenarios(server).All));
 
 return results.Max();

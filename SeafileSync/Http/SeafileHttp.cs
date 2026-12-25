@@ -185,7 +185,10 @@ public sealed class SeafileHttp : IDisposable
             return new SeafileException(error, what) { Item = item };
         }
 
-        return new SeafileException(SeafileException.ErrorFor(response.StatusCode), what) { MovedTo = MovedTo(request, response) };
+        string? reason = response.StatusCode == HttpStatusCode.BadRequest
+            ? RefusalText.ReadReason(await ReadStartAsync(response, cancellation).ConfigureAwait(false))
+            : null;
+        return new SeafileException(SeafileException.ErrorFor(response.StatusCode), what) { MovedTo = MovedTo(request, response), Reason = reason };
     }
 
     /// <summary>The address in a redirect, in full. Null for any other answer.</summary>
