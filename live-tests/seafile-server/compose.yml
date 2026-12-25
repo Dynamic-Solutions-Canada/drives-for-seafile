@@ -1,0 +1,73 @@
+# A throwaway Seafile Professional 13 server for the live sync tests: the same major version as a real
+# deployment, with file locking, departments and live change messages. Started by server.sh, which makes
+# up the passwords. Loopback only, capped, and holding nothing worth keeping: `server.sh down` deletes it.
+name: seafile-sync-test
+
+services:
+  db:
+    image: mariadb:10.11
+    mem_limit: 1g
+    environment:
+      MYSQL_ROOT_PASSWORD: ${TEST_DB_ROOT_PASSWORD:?run server.sh}
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes: [db:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  redis:
+    image: redis:8-alpine
+    mem_limit: 256m
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "${TEST_REDIS_PASSWORD:?run server.sh}"]
+
+  seafile:
+    image: seafileltd/seafile-pro-mc:13.0.32
+    mem_limit: 3g
+    ports: ["127.0.0.1:18950:80"]
+    volumes: [data:/shared]
+    environment: &seafile
+      SEAFILE_MYSQL_DB_HOST: db
+      SEAFILE_MYSQL_DB_PORT: "3306"
+      SEAFILE_MYSQL_DB_USER: seafile
+      SEAFILE_MYSQL_DB_PASSWORD: ${TEST_DB_PASSWORD:?run server.sh}
+      INIT_SEAFILE_MYSQL_ROOT_PASSWORD: ${TEST_DB_ROOT_PASSWORD}
+      SEAFILE_MYSQL_DB_CCNET_DB_NAME: ccnet_db
+      SEAFILE_MYSQL_DB_SEAFILE_DB_NAME: seafile_db
+      SEAFILE_MYSQL_DB_SEAHUB_DB_NAME: seahub_db
+      INIT_SEAFILE_ADMIN_EMAIL: admin@example.com
+      INIT_SEAFILE_ADMIN_PASSWORD: ${TEST_ADMIN_PASSWORD:?run server.sh}
+      SEAFILE_SERVER_HOSTNAME: 127.0.0.1:18950
+      SEAFILE_SERVER_PROTOCOL: http
+      TIME_ZONE: Etc/UTC
+      JWT_PRIVATE_KEY: ${TEST_JWT_KEY:?run server.sh}
+      CACHE_PROVIDER: redis
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${TEST_REDIS_PASSWORD}
+      ENABLE_GO_FILESERVER: "true"
+      ENABLE_SEADOC: "false"
+      ENABLE_NOTIFICATION_SERVER: "true"
+      INNER_NOTIFICATION_SERVER_URL: http://notifications:8083
+      NOTIFICATION_SERVER_URL: http://127.0.0.1:18951
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  notifications:
+    image: seafileltd/notification-server:13.0-latest
+    mem_limit: 256m
+    ports: ["127.0.0.1:18951:8083"]
+    volumes: [notification-logs:/shared/seafile/logs]
+    environment:
+      <<: *seafile
+      SEAFILE_LOG_TO_STDOUT: "true"
+    restart: on-failure
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  db:
+  data:
+  notification-logs:

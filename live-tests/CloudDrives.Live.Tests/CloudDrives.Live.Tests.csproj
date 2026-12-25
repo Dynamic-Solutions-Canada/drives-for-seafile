@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Both halves of the test: the packaged program that shows the drives, and the ordinary program that uses them
+       the way a person's programs do. live-tests/run-windows.sh publishes it here and runs it in the test VM. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19045.0</SupportedOSPlatformVersion>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <RootNamespace>CloudDrives.Tests</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../tests/Shared/*.cs" LinkBase="Shared" />
+    <Compile Include="../SeafileSync.Live.Tests/TestServer.cs" LinkBase="Shared" />
+    <Content Include="AppxManifest.xml;logo.png" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../CloudDrives/CloudDrives.csproj" />
+  </ItemGroup>
+</Project>

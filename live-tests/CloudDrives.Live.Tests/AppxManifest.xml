@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gives the test program the identity Windows asks for before it registers a cloud drive. The CloudFiles extension
+     is what makes Windows remove the drives when the program is uninstalled. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10" xmlns:desktop3="http://schemas.microsoft.com/appx/manifest/desktop/windows10/3" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap com desktop3 rescap">
+  <Identity Name="CloudDrives.LiveTests" Publisher="CN=CloudDrivesLiveTests" Version="1.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Cloud drives live tests</DisplayName>
+    <PublisherDisplayName>Cloud drives live tests</PublisherDisplayName>
+    <Logo>logo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="CloudDrives.Live.Tests.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Cloud drives live tests" Description="Cloud drives live tests" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+      <Extensions>
+        <desktop3:Extension Category="windows.cloudFiles">
+          <desktop3:CloudFiles IconResource="logo.png">
+            <desktop3:CustomStateHandler Clsid="C0A6F3D2-7E41-4B8A-9C5E-2F1A6D3B8E71" />
+            <desktop3:ThumbnailProviderHandler Clsid="C0A6F3D2-7E41-4B8A-9C5E-2F1A6D3B8E71" />
+            <desktop3:ExtendedPropertyHandler Clsid="C0A6F3D2-7E41-4B8A-9C5E-2F1A6D3B8E71" />
+            <desktop3:BannersHandler Clsid="C0A6F3D2-7E41-4B8A-9C5E-2F1A6D3B8E71" />
+            <desktop3:CloudFilesContextMenus>
+              <desktop3:Verb Id="Lock" Clsid="4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73" />
+            </desktop3:CloudFilesContextMenus>
+          </desktop3:CloudFiles>
+        </desktop3:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="CloudDrives.Live.Tests.exe" Arguments="--explorer-menu" DisplayName="Cloud drives live tests">
+              <com:Class Id="4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73" DisplayName="Lock" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
