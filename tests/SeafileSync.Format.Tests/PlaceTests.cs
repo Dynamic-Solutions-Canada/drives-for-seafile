@@ -10,6 +10,7 @@ internal static class PlaceTests
     [
         ("something else that takes a renamed item's place at any moment stays what it is", KeepsWhatTookThePlace),
         ("a file that took another one's place follows the server from then on", FollowsInItsNewPlace),
+        ("a folder that both sides rename while a file leaves it here shows what the server still has in it", ShowsWhatStayedThere),
     ];
 
     /// <summary>Renames something, and at each point of the round that saves this, puts something else in its place.</summary>
@@ -54,6 +55,36 @@ internal static class PlaceTests
                     await TakeAtEachAsync($"{what}, before {when}", renamed, isOpened, take, expected, arrange);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Here a file leaves a folder and the folder gets another name. While that is saved, someone gives the folder the same
+    /// new name on the server, with the file in it. The server then has the folder exactly as it was before, but here the
+    /// file is not in it any more, so it must not pass for the same. <b>Found by the random search.</b>
+    /// </summary>
+    private static async Task ShowsWhatStayedThere()
+    {
+        foreach (bool isEdited in new[] { true, false })
+        {
+            using Computer pc = new();
+            pc.Server.Edit(all => (all["One/Deep/a.txt"], all["b.txt"]) = ("a", "b"));
+            await pc.OpenAllAsync();
+            await pc.SyncAsync();
+
+            pc.Folder.MoveTo("One/Deep/a.txt", "a.txt");
+            pc.Folder.MoveTo("One/Deep", "One/New");
+
+            if (isEdited)
+            {
+                pc.Folder.Write("a.txt", "edited");
+            }
+
+            pc.Server.BeforeNextSave = () => pc.Server.Edit(all => RandomChanges.Move(all, "One/Deep", "One/New"));
+            List<string> story = [$"edited: {isEdited}"];
+            await pc.SyncUntilCompleteAsync(story);
+            await pc.CheckSameAsync();
+            Harness.Equal(isEdited ? "edited" : "a", pc.Server.Contents["a.txt"], "the file that left the folder");
         }
     }
 

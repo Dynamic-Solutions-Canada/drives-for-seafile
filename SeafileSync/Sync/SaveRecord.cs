@@ -77,15 +77,19 @@ internal sealed record SaveRecord(string CommitId, string BaseId, IReadOnlyList<
         {
             foreach (AgreedItem agreed in Items)
             {
-                synced.MarkIncomplete(agreed.FormerParent);
                 synced.Save(agreed.Item);
-                synced.MarkIncomplete(agreed.Item.Parent);
             }
 
             foreach (SyncedItem gone in Gone)
             {
-                synced.MarkIncomplete(gone.Parent);
                 synced.Remove(gone.Key);
+            }
+
+            // Only now, because a folder that was renamed is among the items itself, and saving it would undo this. Its ID
+            // is from before anything left it. If someone else brings back that very state, it must not pass for the same.
+            foreach (long folder in Items.SelectMany(agreed => new[] { agreed.FormerParent, agreed.Item.Parent }).Concat(Gone.Select(gone => gone.Parent)).Distinct())
+            {
+                synced.MarkIncomplete(folder);
             }
 
             synced.PendingSave = null;
