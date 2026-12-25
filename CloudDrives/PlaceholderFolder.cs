@@ -279,6 +279,9 @@ internal sealed partial class PlaceholderFolder(string path, string libraryId, A
         }
     }
 
+    /// <summary>Raised just before something gets another name or place here. Windows says nothing about what this app does.</summary>
+    public event Action? Moving;
+
     public bool Move(string from, string to, SyncedItem after)
     {
         string source = FullPath(from);
@@ -298,6 +301,7 @@ internal sealed partial class PlaceholderFolder(string path, string libraryId, A
                 }
             }
 
+            Moving?.Invoke();
             MoveItem(source, target, after.IsFolder);
         }
         catch (UnauthorizedAccessException)
@@ -322,6 +326,7 @@ internal sealed partial class PlaceholderFolder(string path, string libraryId, A
 
         try
         {
+            Moving?.Invoke();
             MoveItem(source, Path.Combine(Path.GetDirectoryName(source)!, name), Directory.Exists(source));
             return true;
         }

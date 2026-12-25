@@ -522,6 +522,14 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
             await Task.Delay(WouldHaveArrived);
             Same(["a.txt = a", "folder/", "folder/b.txt = b", "other.txt = other", "stays.txt = stays"], await person.ReadAllAsync(from), "the first library meanwhile");
 
+            // What waits there can be renamed, and still is the only copy.
+            File.Move(Path.Combine(target, "a.txt"), Path.Combine(target, "renamed.txt"));
+            File.WriteAllText(Path.Combine(source, "other.txt"), "other again");
+            await Wait.UntilAsync(async () => await person.ReadAsync(from, "other.txt") == "other again", "one more change to the first library is on the server");
+            await Host.SendAsync("refresh");
+            await Task.Delay(WouldHaveArrived);
+            Same(["a.txt = a", "folder/", "folder/b.txt = b", "other.txt = other again", "stays.txt = stays"], await person.ReadAllAsync(from), "the first library after a rename in the second");
+
             // It is also found again by an app that was not there when it was moved.
             await HostControl.KillAsync();
             await Host.StartAsync();
@@ -533,8 +541,8 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
             await Host.AnswerAsUsualAsync();
         }
 
-        Same(["a.txt = a", "folder/", "folder/b.txt = b"], await SettleAsync(person, to, target), "the second library");
-        Same(["other.txt = other", "stays.txt = stays"], await SettleAsync(person, from, source), "the first library");
+        Same(["folder/", "folder/b.txt = b", "renamed.txt = a"], await SettleAsync(person, to, target), "the second library");
+        Same(["other.txt = other again", "stays.txt = stays"], await SettleAsync(person, from, source), "the first library");
     }
 
     private async Task MakesALibraryOfAMovedFolder()

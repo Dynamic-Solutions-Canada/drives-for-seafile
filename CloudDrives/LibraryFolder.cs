@@ -79,6 +79,7 @@ internal sealed class LibraryFolder : IDisposable
         _documents = new DocumentLocks(_client, _synced, Local);
         _protection = new ItemProtection(_synced, Local);
         Local.OwnerFilesSeen += _documents.NoticeFolder;
+        Local.Moving += () => moved.Stir(FolderName);
         _sync = new LibrarySync(_client, services.State, driveKey, Local, canWrite ? services.Author : null, null, () => moved.FindFrom(shown.LibraryId));
 
         // Something may have been moved here while the app was not running.

@@ -41,7 +41,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
     {
         (_options, _services, Folder) = (options, services, folder);
         _keptFiles = new KeptFiles(folder, ListNow);
-        _moved = new MovedItems(folder);
+        _moved = new MovedItems(new MovedPlaces(folder));
         _libraries = new LibrarySet(options, folder, services, _keptFiles.Download, _moved);
         _libraries.Changed += OnLibraryChanged;
         _watcher = new ChangeWatcher(folder, OnNoticed, () => ChangesSettled?.Invoke());
@@ -219,6 +219,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         if (goal == library)
         {
             // Within the library nothing has to be known about what is in a folder.
+            _moved.Stir(place);
             return library.MayMove(item, ToRelative(below), goalPath);
         }
 
