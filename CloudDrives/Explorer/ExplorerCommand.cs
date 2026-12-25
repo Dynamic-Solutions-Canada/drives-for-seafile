@@ -5,7 +5,7 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Shell;
 
-namespace CloudDrives.Menu;
+namespace CloudDrives.Explorer;
 
 /// <summary>
 /// Answers Explorer's questions about one command. Every answer is made anew from the selected items, because Explorer may
@@ -145,35 +145,4 @@ internal sealed unsafe partial class ExplorerCommand(MenuCommand command) : IExp
 
         return paths;
     }
-}
-
-/// <summary>Hands Windows the one object there is of a command.</summary>
-[GeneratedComClass]
-internal sealed partial class CommandFactory(ExplorerCommand command, StrategyBasedComWrappers wrappers) : IClassFactory
-{
-    /// <summary>Windows' CLASS_E_NOAGGREGATION: the object cannot be made part of another one.</summary>
-    private const int NoAggregation = unchecked((int)0x80040110);
-
-    public int CreateInstance(nint outer, in Guid interfaceId, out nint instance)
-    {
-        instance = 0;
-
-        if (outer != 0)
-        {
-            return NoAggregation;
-        }
-
-        nint made = wrappers.GetOrCreateComInterfaceForObject(command, CreateComInterfaceFlags.None);
-
-        try
-        {
-            return Marshal.QueryInterface(made, interfaceId, out instance);
-        }
-        finally
-        {
-            Marshal.Release(made);
-        }
-    }
-
-    public int LockServer(int isLocked) => HRESULT.S_OK;
 }

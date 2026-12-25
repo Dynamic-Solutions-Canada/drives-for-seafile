@@ -131,6 +131,32 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         return below.Length > 0 && _libraries.At(first) is { } library ? (library, ToRelative(below)) : null;
     }
 
+    /// <summary>Finds out what the server knows a file, a folder or a library in this drive as. Null for anything else.</summary>
+    public DriveItem? FindItem(string fullPath)
+    {
+        if (Find(fullPath) is { } found)
+        {
+            return found.Library.Describe(found.Relative);
+        }
+
+        return fullPath.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase) ? _libraries.At(fullPath[(Folder.Length + 1)..])?.Describe(string.Empty) : null;
+    }
+
+    /// <summary>Lets everything wait that is sent or downloaded by itself, or no longer.</summary>
+    public void SetPaused(bool isPaused)
+    {
+        foreach (LibraryFolder library in _libraries.All.Where(library => library.IsPaused != isPaused))
+        {
+            library.IsPaused = isPaused;
+        }
+
+        if (_keptFiles.IsPaused != isPaused)
+        {
+            _keptFiles.IsPaused = isPaused;
+            _keptFiles.Retry();
+        }
+    }
+
     /// <summary>Tries again to download or free files that could not be before.</summary>
     public void RetryKeptFiles() => _keptFiles.Retry();
 

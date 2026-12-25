@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
-namespace CloudDrives.Menu;
+namespace CloudDrives.Explorer;
 
 /// <summary>Windows' interface for one command in Explorer. See IExplorerCommand in its documentation.</summary>
 [GeneratedComInterface]
@@ -31,6 +31,24 @@ internal partial interface IExplorerCommand
 
     [PreserveSig]
     int EnumSubCommands(out nint commands);
+}
+
+/// <summary>Windows' interface for telling an object which file it is about. See IInitializeWithItem in its documentation.</summary>
+[GeneratedComInterface]
+[Guid("7f73be3f-fb79-493c-a6c7-7ee14e245841")]
+internal partial interface IInitializeWithItem
+{
+    [PreserveSig]
+    int Initialize(nint item, uint mode);
+}
+
+/// <summary>Windows' interface for a file's picture. See IThumbnailProvider in its documentation.</summary>
+[GeneratedComInterface]
+[Guid("e357fccd-a995-4576-b01f-234630154e96")]
+internal partial interface IThumbnailProvider
+{
+    [PreserveSig]
+    int GetThumbnail(uint size, out nint bitmap, out uint alpha);
 }
 
 /// <summary>Windows' interface for making an object of a class. See IClassFactory in its documentation.</summary>

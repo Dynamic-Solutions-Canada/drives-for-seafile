@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
-using CloudDrives.Menu;
+using CloudDrives.Explorer;
 
 namespace CloudDrives.Tests;
 
@@ -14,7 +14,10 @@ internal static partial class AskedMenu
     private static readonly StrategyBasedComWrappers Wrappers = new();
 
     /// <summary>The command's text for these files, "(hidden)", or the text and "(disabled)".</summary>
-    public static string TextFor(params string[] paths) => With(paths, (command, items) =>
+    public static string TextFor(params string[] paths) => TextFor(DriveHost.LockCommandId, paths);
+
+    /// <summary>The same for another command.</summary>
+    public static string TextFor(Guid classId, string[] paths) => With(classId, paths, (command, items) =>
     {
         Marshal.ThrowExceptionForHR(command.GetState(items, 0, out uint state));
 
@@ -30,15 +33,18 @@ internal static partial class AskedMenu
     });
 
     /// <summary>Chooses the command for these files.</summary>
-    public static void Choose(params string[] paths) => With(paths, (command, items) =>
+    public static void Choose(params string[] paths) => Choose(DriveHost.LockCommandId, paths);
+
+    /// <summary>The same for another command.</summary>
+    public static void Choose(Guid classId, string[] paths) => With(classId, paths, (command, items) =>
     {
         Marshal.ThrowExceptionForHR(command.Invoke(items, 0));
         return true;
     });
 
-    private static T With<T>(string[] paths, Func<IExplorerCommand, nint, T> use)
+    private static T With<T>(Guid classId, string[] paths, Func<IExplorerCommand, nint, T> use)
     {
-        Marshal.ThrowExceptionForHR(CoCreateInstance(DriveHost.LockCommandId, 0, LocalServer, typeof(IExplorerCommand).GUID, out nint command));
+        Marshal.ThrowExceptionForHR(CoCreateInstance(classId, 0, LocalServer, typeof(IExplorerCommand).GUID, out nint command));
         nint items = Select(paths);
 
         try

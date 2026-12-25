@@ -1,7 +1,9 @@
+using System.Globalization;
 using CloudDrives;
 using DrivesForSeafile.Classes;
 using SeafileSync.Drives;
 using SeafileSync.Http;
+using SeafileSync.Sync;
 using SeafileSync.Web;
 using WinUIAppKit.Localization;
 
@@ -18,11 +20,47 @@ internal static class AccountText
         TrayState.NeedsAttention when accounts.Sessions.Any(session => session.HeldDeletions.Any()) => UiText.Get("status.deletions-held"),
         TrayState.NeedsAttention => UiText.Get("status.drive-not-shown"),
         TrayState.Offline => UiText.Get("status.offline"),
+        TrayState.Paused => Paused(),
         TrayState.Online when accounts.Sessions.Any(session => session.Status == DrivesStatus.Syncing) => UiText.Get("status.syncing"),
+        TrayState.Online when accounts.Sessions.Any(session => session.HasWaitingChanges) => UiText.Get("status.waiting"),
         TrayState.Online => UiText.Get("status.up-to-date"),
         _ when accounts.Sessions.Count == 0 => UiText.Get("status.no-account"),
         _ => UiText.Get("status.connecting"),
     };
+
+    /// <summary>Says that syncing is paused, and until when if it ends by itself.</summary>
+    public static string Paused() => AccountService.PausedUntil is { } until && until != DateTimeOffset.MaxValue
+        ? UiText.Format("status.paused-until", ("time", until.ToLocalTime().ToString("t", CultureInfo.CurrentCulture)))
+        : UiText.Get("status.paused");
+
+    /// <summary>What was done to a file here that the server does not know of yet, and why it waits.</summary>
+    /// <param name="item">The file or folder.</param>
+    /// <param name="status">How its account is doing, because nothing is sent without the server or during a pause.</param>
+    public static string Unsent(UnsentItem item, DrivesStatus status)
+    {
+        string change = UiText.Get(item.Change switch
+        {
+            UnsentChange.Added => "waiting.added",
+            UnsentChange.Edited => "waiting.edited",
+            UnsentChange.Moved => "waiting.moved",
+            _ => "waiting.deleted",
+        });
+
+        string reason = UiText.Get(item.Reason switch
+        {
+            UnsentReason.NeedsAnswer => "waiting.needs-answer",
+            UnsentReason.NotAllowed => "waiting.not-allowed",
+            UnsentReason.NoSpace => "waiting.no-space",
+            UnsentReason.InUse => "waiting.in-use",
+            _ when status is DrivesStatus.Offline or DrivesStatus.Connecting => "waiting.offline",
+            _ when status == DrivesStatus.SignedOut => "waiting.signed-out",
+            _ when status == DrivesStatus.Paused => "waiting.paused",
+            UnsentReason.Sending => "waiting.sending",
+            _ => "waiting.in-line",
+        });
+
+        return $"{change} {reason}";
+    }
 
     /// <summary>An account as its owner knows it, with the server so that two are told apart.</summary>
     public static string Title(AccountSession session)

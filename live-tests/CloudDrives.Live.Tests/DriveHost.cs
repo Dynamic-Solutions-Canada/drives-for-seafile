@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Net.Http.Headers;
-using CloudDrives.Menu;
+using System.Runtime.InteropServices;
+using CloudDrives.Explorer;
 using NLog;
 using NLog.Config;
 using NLog.Targets;
@@ -18,6 +19,13 @@ internal static class DriveHost
 
     /// <summary>What the test's package manifest calls the command that locks files.</summary>
     public static readonly Guid LockCommandId = new("4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73");
+
+    /// <summary>The same for a command about a single item, and for the maker of pictures.</summary>
+    public static readonly Guid ShareCommandId = new("A95D0C3E-62F7-4B18-B3D4-1E8F70C9A256");
+    public static readonly Guid ThumbnailsId = new("7C2B95D8-31E6-4FA0-8D47-B0A9E5C6F214");
+
+    /// <summary>What the command about a single item was last chosen for.</summary>
+    private static volatile string _chosen = string.Empty;
 
     private static volatile HashSet<string> _on = [DriveLayout.MainKey];
 
@@ -57,7 +65,13 @@ internal static class DriveHost
 
             await using (AccountDrives drives = new(http, account, state, options))
             {
-                using ExplorerMenu menu = new([LockCommand.Create(LockCommandId, () => [drives], offer => offer.ToString(), (_, _) => { })]);
+                using ExplorerParts parts = new(
+                    [
+                        LockCommand.Create(LockCommandId, () => [drives], offer => offer.ToString(), (_, _) => { }),
+                        ItemCommand.Create(ShareCommandId, () => [drives], () => "Share", _ => true, (_, item) => _chosen = $"{item.LibraryId} '{item.Path}' {item.Name} {item.IsFolder} {item.IsOnServer}"),
+                    ],
+                    ThumbnailsId,
+                    new ThumbnailSource(() => [(drives, new ItemClient(http, token))]));
                 drives.Start();
                 keepDownloaded = await ObeyAsync(drives, network);
             }
@@ -131,6 +145,21 @@ internal static class DriveHost
                 case "obstacle":
                     answer = drives.FindObstacle(command[1])?.Folder ?? string.Empty;
                     break;
+                case "pause":
+                    drives.PauseUntil(DateTimeOffset.UtcNow.AddSeconds(int.Parse(command[1], System.Globalization.CultureInfo.InvariantCulture)));
+                    break;
+                case "resume":
+                    drives.PauseUntil(null);
+                    break;
+                case "unsent":
+                    answer = string.Join('|', (await drives.FindUnsentAsync()).Select(file => $"{file.Place} {file.Item.Change} {file.Item.Reason}"));
+                    break;
+                case "chosen":
+                    answer = _chosen;
+                    break;
+                case "bitmaps":
+                    answer = GetGuiResources(System.Diagnostics.Process.GetCurrentProcess().Handle, 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    break;
                 case "leave":
                     await drives.FinishAsync();
                     return command[1] == "keep";
@@ -167,6 +196,9 @@ internal static class DriveHost
         });
         LogManager.Configuration = configuration;
     }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint GetGuiResources(nint process, uint kind);
 
     /// <summary>Lets the test pull the network cable, or have the server answer something else.</summary>
     private sealed class NetworkSwitch() : DelegatingHandler(new SocketsHttpHandler { AllowAutoRedirect = false })

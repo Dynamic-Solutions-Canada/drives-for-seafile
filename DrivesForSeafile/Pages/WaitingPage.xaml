@@ -1,0 +1,23 @@
+<Page
+    x:Class="DrivesForSeafile.Pages.WaitingPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:DrivesForSeafile.Controls"
+    xmlns:l10n="using:WinUIAppKit.Localization">
+    <ScrollViewer>
+        <StackPanel Style="{StaticResource PageContentStyle}">
+            <TextBlock l10n:Localize.Text="nav.waiting" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock l10n:Localize.Text="waiting.intro" TextWrapping="Wrap" Margin="0,0,0,8"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+            <Border Style="{StaticResource CardBorderStyle}">
+                <Grid>
+                    <controls:EmptyState x:Name="Nothing" Glyph="&#xE73E;" Visibility="Collapsed" />
+
+                    <!-- A row per file, built in code: they come and go while the page is open -->
+                    <StackPanel x:Name="Rows" Spacing="12" AutomationProperties.AutomationId="WaitingRows" />
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,3 +1,4 @@
+BITMAPINFO
 BY_HANDLE_FILE_INFORMATION
 CfCloseHandle
 CfConnectSyncRoot
@@ -17,6 +18,7 @@ CF_PLACEHOLDER_STANDARD_INFO
 CF_SYNC_ROOT_BASIC_INFO
 CoRegisterClassObject
 CoRevokeClassObject
+CreateDIBSection
 CreateFile
 DeviceIoControl
 E_FAIL

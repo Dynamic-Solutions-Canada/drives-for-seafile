@@ -162,6 +162,25 @@ public sealed class AccountService
         }
     }
 
+    /// <summary>Until when syncing is paused, or null when it is not. See <see cref="UserSettings.PausedUntil"/>.</summary>
+    public static DateTimeOffset? PausedUntil => SettingsManager.Current.PausedUntil is { } until && until > DateTimeOffset.UtcNow ? until : null;
+
+    /// <summary>
+    /// Lets everything wait that is sent or downloaded by itself, for every account and also after a restart. Files still open.
+    /// </summary>
+    /// <param name="until">When it goes on by itself, or null to go on now.</param>
+    public void PauseUntil(DateTimeOffset? until)
+    {
+        SettingsManager.Change(settings => settings.PausedUntil = until);
+
+        foreach (AccountSession session in _sessions)
+        {
+            session.PauseUntil(until);
+        }
+
+        Changed?.Invoke();
+    }
+
     /// <summary>
     /// Disconnects the drives as the app closes. Runs on the interface's thread, which Windows gives a few seconds, so
     /// it does not wait for a server that does not answer.
@@ -189,6 +208,11 @@ public sealed class AccountService
             if (_sessions.Any(session => session.Status == DrivesStatus.Offline))
             {
                 return TrayState.Offline;
+            }
+
+            if (_sessions.Any(session => session.Status == DrivesStatus.Paused))
+            {
+                return TrayState.Paused;
             }
 
             return _sessions.Any(session => session.Status is DrivesStatus.UpToDate or DrivesStatus.Syncing) ? TrayState.Online : TrayState.Idle;
@@ -232,7 +256,7 @@ public sealed class AccountService
 
     private void Open(SavedAccount saved)
     {
-        AccountSession session = new(saved, _store, _device);
+        AccountSession session = new(saved, _store, _device, PausedUntil);
         session.Changed += () => _interface.TryEnqueue(() => OnSessionChanged(session));
         _sessions = [.. _sessions, session];
         session.Start();

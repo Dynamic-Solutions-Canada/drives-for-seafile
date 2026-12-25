@@ -7,7 +7,7 @@ using WinUIAppKit.Localization;
 namespace DrivesForSeafile.Pages;
 
 /// <summary>The accounts, each with its drives and a switch for every one.</summary>
-public sealed partial class DrivesPage : Page
+public sealed partial class DrivesPage : Page, ILivePage
 {
     private readonly AccountService _accounts = MainWindow.Accounts;
 
@@ -20,7 +20,7 @@ public sealed partial class DrivesPage : Page
         Unloaded += (_, _) => Detach();
     }
 
-    /// <summary>Stops following the accounts, once the page is no longer shown.</summary>
+    /// <inheritdoc/>
     public void Detach()
     {
         _accounts.Changed -= Refresh;
@@ -52,11 +52,19 @@ public sealed partial class DrivesPage : Page
             }
         }
 
+        bool isPaused = AccountService.PausedUntil is not null;
+        PauseBar.Message = isPaused ? AccountText.Paused() : string.Empty;
+        PauseBar.IsOpen = isPaused;
+        PauseBar.Visibility = isPaused ? Visibility.Visible : Visibility.Collapsed;
+
         bool isEmpty = _accounts.Sessions.Count == 0;
         WelcomeCard.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
-        WelcomeTitle.Text = UiText.Get(_accounts.IsUnreadable ? "welcome.unreadable-title" : "welcome.title");
-        WelcomeText.Text = UiText.Get(_accounts.IsUnreadable ? "welcome.unreadable" : "welcome.text");
+        Welcome.Say(
+            UiText.Get(_accounts.IsUnreadable ? "welcome.unreadable-title" : "welcome.title"),
+            UiText.Get(_accounts.IsUnreadable ? "welcome.unreadable" : "welcome.text"));
     }
+
+    private void Resume_Click(object sender, RoutedEventArgs e) => _accounts.PauseUntil(null);
 
     private async void Add_Click(object sender, RoutedEventArgs e)
     {

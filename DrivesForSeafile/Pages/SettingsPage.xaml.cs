@@ -33,6 +33,7 @@ public sealed partial class SettingsPage : Page
         ResetRow.ResetAsync = () =>
         {
             SettingsManager.Reset();
+            _accounts.PauseUntil(null);
             return Task.CompletedTask;
         };
         ResetRow.KeptNote = () => UiText.Get("settings.reset-kept");

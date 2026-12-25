@@ -2,7 +2,7 @@ using NLog;
 using SeafileSync.Http;
 using SeafileSync.Sync;
 
-namespace CloudDrives.Menu;
+namespace CloudDrives.Explorer;
 
 /// <summary>The command that locks files for everyone else, or ends that. Which of the two it is depends on the files.</summary>
 public static class LockCommand

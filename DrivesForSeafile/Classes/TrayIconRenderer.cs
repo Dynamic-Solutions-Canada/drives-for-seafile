@@ -15,13 +15,16 @@ internal enum TrayState
     /// <summary>A server cannot be reached. This ends by itself.</summary>
     Offline,
 
+    /// <summary>The person paused syncing. This ends by itself, or when they resume it.</summary>
+    Paused,
+
     /// <summary>The person has to do something, such as signing in again.</summary>
     NeedsAttention,
 }
 
 /// <summary>
 /// The tray icon's artwork: a drive with a light, outlined in the taskbar's text colour, faded while a server cannot be
-/// reached, and with an amber dot when the person is needed.
+/// reached, with an amber dot when the person is needed, and with two bars while syncing is paused.
 /// </summary>
 internal static class TrayIconRenderer
 {
@@ -46,6 +49,10 @@ internal static class TrayIconRenderer
             {
                 DrawDot(graphics, side, TrayIconRasterizer.Surface(darkTaskbar));
             }
+            else if (state == TrayState.Paused)
+            {
+                DrawPause(graphics, side, ink, TrayIconRasterizer.Surface(darkTaskbar));
+            }
         });
     }
 
@@ -67,6 +74,16 @@ internal static class TrayIconRenderer
         using GraphicsPath front = TrayIconRasterizer.RoundedRectangle(new RectangleF(side * 0.08f, side * 0.50f, side * 0.84f, side * 0.34f), side * 0.09f);
         graphics.DrawPath(outline, front);
         graphics.FillEllipse(light, side * 0.66f, side * 0.61f, side * 0.12f, side * 0.12f);
+    }
+
+    /// <summary>The two bars of a pause button in the top corner, with room around them so that they stand apart.</summary>
+    private static void DrawPause(Graphics graphics, float side, Color ink, Color ring)
+    {
+        using SolidBrush gap = new(ring);
+        using SolidBrush bar = new(ink);
+        graphics.FillEllipse(gap, side * 0.46f, side * -0.04f, side * 0.56f, side * 0.56f);
+        graphics.FillRectangle(bar, side * 0.60f, side * 0.04f, side * 0.11f, side * 0.38f);
+        graphics.FillRectangle(bar, side * 0.80f, side * 0.04f, side * 0.11f, side * 0.38f);
     }
 
     /// <summary>An amber dot in the top corner, ringed in the taskbar's colour so that it stands apart.</summary>

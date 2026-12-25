@@ -17,6 +17,12 @@ public sealed class UserSettings
     /// <summary>Start at sign-in. Registered once on first run; afterwards Windows' own state is the truth.</summary>
     public bool Startup { get; set; } = true;
 
+    /// <summary>
+    /// Until when syncing is paused, or null when it is not. The latest date there is means until the person resumes it. Kept
+    /// so that restarting the PC does not end a pause.
+    /// </summary>
+    public DateTimeOffset? PausedUntil { get; set; }
+
     /// <summary>Last normal position and size of the window.</summary>
     public WindowPlacement? Window { get; set; }
 }

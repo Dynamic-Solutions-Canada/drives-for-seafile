@@ -33,6 +33,9 @@ internal sealed class LibraryFolder : IDisposable
     /// <summary>A round shorter than this is not worth showing.</summary>
     private static readonly TimeSpan ShowAfter = TimeSpan.FromSeconds(1);
 
+    /// <summary>How long the list of unsent changes waits for a round that is just changing the folder.</summary>
+    private static readonly TimeSpan ListPatience = TimeSpan.FromSeconds(1);
+
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
     private readonly LibraryServices _services;
@@ -45,6 +48,11 @@ internal sealed class LibraryFolder : IDisposable
     private readonly RetryDelay _retry = new();
 
     private Task _round = Task.CompletedTask;
+
+    /// <summary>Stops the round that is going on, but none after it.</summary>
+    private volatile CancellationTokenSource? _roundStop;
+
+    private volatile bool _isPaused;
     private SyncResult? _last;
     private LibraryTrouble _trouble;
     private volatile bool _isShownBusy;
@@ -132,6 +140,24 @@ internal sealed class LibraryFolder : IDisposable
         set => _isGone = value;
     }
 
+    /// <summary>
+    /// Whether to let everything wait that is sent or brought in by itself. A round that is going on is stopped, and does the
+    /// rest later. Opening files and folders goes on, and so do locks, which protect what waits here.
+    /// </summary>
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set
+        {
+            _isPaused = value;
+
+            if (value)
+            {
+                StopRound();
+            }
+        }
+    }
+
     /// <summary>What nobody here may change for now, as the server last said it.</summary>
     public ChangeRules Rules
     {
@@ -200,6 +226,47 @@ internal sealed class LibraryFolder : IDisposable
     /// <param name="isLock">Whether to lock it.</param>
     /// <exception cref="SeafileException">The server refused, or could not be reached.</exception>
     public Task SetLockAsync(string relative, bool isLock) => _documents.SetByHandAsync(OnServer(relative), isLock, _stop.Token);
+
+    /// <summary>Finds out what the server knows something as.</summary>
+    /// <param name="relative">Where it is here, with forward slashes. Empty for the library itself.</param>
+    /// <returns>Null when there is nothing.</returns>
+    public DriveItem? Describe(string relative)
+    {
+        string name = relative.Length == 0 ? FolderName : relative[(relative.LastIndexOf('/') + 1)..];
+
+        if (relative.Length == 0)
+        {
+            return new DriveItem(LibraryId, string.Empty, name, IsFolder: true, IsOnServer: true);
+        }
+
+        using OpenedItem? item = OpenedItem.Open(Local.FullPath(relative), Others.MayWrite);
+
+        if (item is null)
+        {
+            return null;
+        }
+
+        string? path = item.Identity is { } identity && identity.LibraryId == LibraryId ? _synced.PathOf(identity.Key) : null;
+        return new DriveItem(LibraryId, path ?? relative, name, item.Attributes.HasFlag(FileAttributes.Directory), path is not null)
+        {
+            UnchangedContents = item.IsUnchanged ? item.Identity?.FileId : null,
+        };
+    }
+
+    /// <summary>Lists what changed here and is not on the server yet. Empty for a library that may only be read.</summary>
+    public async Task<IReadOnlyList<UnsentFile>> FindUnsentAsync()
+    {
+        try
+        {
+            IReadOnlyList<UnsentItem> items = CanWrite ? await _sync.FindUnsentAsync(ListPatience, _stop.Token).ConfigureAwait(false) : [];
+            return [.. items.Select(item => new UnsentFile(Local.FullPath(item.Path), $"{FolderName}/{item.Path}", item))];
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException || PlaceholderFolder.IsExpected(e))
+        {
+            // The library is being closed, or its folder cannot be looked at now.
+            return [];
+        }
+    }
 
     /// <summary>The name the server knows a file by that has this name here.</summary>
     private string OnServer(string relative)
@@ -277,13 +344,18 @@ internal sealed class LibraryFolder : IDisposable
         Local.MarkClosed();
         _ = Task.Run(UpdateDocumentsAsync);
 
+        if (_isPaused)
+        {
+            return;
+        }
+
         if (!_round.IsCompleted)
         {
             _isDue = _isNoticed;
         }
         else if (_retry.IsOver && (head != _shownHead || _sync.HasWork))
         {
-            _round = Task.Run(() => RunAsync(head));
+            _round = Task.Run(() => RunAsync(head, isLast: false));
         }
     }
 
@@ -299,7 +371,7 @@ internal sealed class LibraryFolder : IDisposable
 
             if (CanWrite && _sync.HasWork)
             {
-                _round = Task.Run(() => RunAsync(null));
+                _round = Task.Run(() => RunAsync(null, isLast: true));
                 await _round.WaitAsync(limit).ConfigureAwait(false);
             }
         }
@@ -342,24 +414,46 @@ internal sealed class LibraryFolder : IDisposable
         _stop.Dispose();
     }
 
+    private void StopRound()
+    {
+        try
+        {
+            _roundStop?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // It just ended by itself.
+        }
+    }
+
     /// <summary>One round. Never fails: what went wrong shows in <see cref="State"/>.</summary>
-    private async Task RunAsync(string? head)
+    /// <param name="head">The state the server says the library is in. Asked for when null.</param>
+    /// <param name="isLast">Whether the library is taken away next, so that this goes on during a pause too.</param>
+    private async Task RunAsync(string? head, bool isLast)
     {
         bool hasSlot = false;
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        _roundStop = isLast ? null : stop;
+
+        if (_isPaused && !isLast)
+        {
+            // It was paused just before the line above.
+            return;
+        }
 
         try
         {
-            await _services.Slots.WaitAsync(_stop.Token).ConfigureAwait(false);
+            await _services.Slots.WaitAsync(stop.Token).ConfigureAwait(false);
             hasSlot = true;
             _isNoticed = false;
             _isDue = false;
-            using CancellationTokenSource shown = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            using CancellationTokenSource shown = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             _ = ShowBusyAsync(shown.Token);
 
             try
             {
                 await AnnounceAsync().ConfigureAwait(false);
-                _last = await _sync.RunAsync(head, _stop.Token).ConfigureAwait(false);
+                _last = await _sync.RunAsync(head, stop.Token).ConfigureAwait(false);
                 Logger.Info("Synced a library: {0}", _last);
                 _trouble = _last.NoSpace ? LibraryTrouble.NoSpace : LibraryTrouble.None;
                 _shownHead = head;
@@ -382,6 +476,10 @@ internal sealed class LibraryFolder : IDisposable
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
             return;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            Logger.Info("A library was paused in the middle of a round");
         }
         catch (Exception e)
         {

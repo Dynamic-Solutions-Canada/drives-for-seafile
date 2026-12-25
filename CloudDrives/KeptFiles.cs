@@ -51,6 +51,12 @@ internal sealed class KeptFiles : IDisposable
         _watcher.Error += (_, _) => Download(_folder);
     }
 
+    /// <summary>
+    /// Whether to let downloads wait. Those that are going on finish. Setting it to false does not start them: see
+    /// <see cref="Retry"/>.
+    /// </summary>
+    public bool IsPaused { get; set; }
+
     /// <summary>Starts watching, and looks for anything marked while the app was not running.</summary>
     public void Start()
     {
@@ -119,6 +125,12 @@ internal sealed class KeptFiles : IDisposable
 
             // For a folder this means it was listed, for a file that all of it was downloaded.
             bool here = !attributes.HasFlag(Placeholders.NotFullyHere);
+
+            if (IsPaused && !here && attributes.HasFlag(Placeholders.AlwaysKeep))
+            {
+                _waiting[path] = true;
+                return;
+            }
 
             if (attributes.HasFlag(FileAttributes.Directory))
             {

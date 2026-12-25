@@ -1,0 +1,43 @@
+<Window
+    x:Class="DrivesForSeafile.Windows.ShareWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:l10n="using:WinUIAppKit.Localization"
+    Title="Drives for Seafile">
+    <Grid Background="{ThemeResource SettingsWindowBackgroundBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TitleBar x:Name="Caption" />
+
+        <ScrollViewer Grid.Row="1">
+            <StackPanel Padding="24,8,24,24" Spacing="16">
+                <TextBlock x:Name="NameText" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+                <InfoBar x:Name="Message" IsClosable="False" IsOpen="False" Visibility="Collapsed" />
+                <ProgressBar x:Name="Progress" IsIndeterminate="True" />
+
+                <!-- While there is no link -->
+                <StackPanel x:Name="NewPanel" Spacing="12" Visibility="Collapsed">
+                    <TextBlock x:Name="WarningText" TextWrapping="Wrap" />
+                    <CheckBox x:Name="PasswordCheck" l10n:Localize.Content="share.password-choice" Click="Password_Click" AutomationProperties.AutomationId="SharePasswordCheck" />
+                    <TextBox x:Name="PasswordBox" l10n:Localize.Header="share.password" Visibility="Collapsed" IsSpellCheckEnabled="False" MaxLength="100" AutomationProperties.AutomationId="SharePasswordBox" />
+                    <CheckBox x:Name="EndCheck" l10n:Localize.Content="share.end-choice" Click="End_Click" AutomationProperties.AutomationId="ShareEndCheck" />
+                    <NumberBox x:Name="DaysBox" l10n:Localize.Header="share.days" Visibility="Collapsed" Value="7" Minimum="1" Maximum="3650" SpinButtonPlacementMode="Inline" AutomationProperties.AutomationId="ShareDaysBox" />
+                    <Button x:Name="CreateButton" Style="{StaticResource AccentButtonStyle}" l10n:Localize.Content="share.create" Click="Create_Click" AutomationProperties.AutomationId="ShareCreateButton" />
+                </StackPanel>
+
+                <!-- Once there is one -->
+                <StackPanel x:Name="LinkPanel" Spacing="12" Visibility="Collapsed">
+                    <TextBox x:Name="AddressBox" l10n:Localize.Header="share.link" IsReadOnly="True" AutomationProperties.AutomationId="ShareAddressBox" />
+                    <TextBlock x:Name="TermsText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Style="{StaticResource AccentButtonStyle}" l10n:Localize.Content="share.copy" Click="Copy_Click" AutomationProperties.AutomationId="ShareCopyButton" />
+                        <Button l10n:Localize.Content="share.stop" Click="Stop_Click" AutomationProperties.AutomationId="ShareStopButton" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

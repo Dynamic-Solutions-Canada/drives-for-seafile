@@ -34,12 +34,14 @@ public sealed class AccountSession : IAsyncDisposable
     /// <param name="saved">The account.</param>
     /// <param name="store">Where changes to it are saved.</param>
     /// <param name="device">This computer.</param>
-    public AccountSession(SavedAccount saved, AccountStore store, Device device)
+    /// <param name="pausedUntil">Until when syncing is paused, or null.</param>
+    public AccountSession(SavedAccount saved, AccountStore store, Device device, DateTimeOffset? pausedUntil)
     {
         Saved = saved;
         _store = store;
         _http = Connect(new Uri(saved.Server));
         _client = new AccountClient(_http, saved.Token);
+        Items = new ItemClient(_http, saved.Token);
         _state = StateDatabase.Open(StatePath(saved.Id));
         _drivesFolder = DrivesFolderIn(store.DrivesPlace);
         _drives = new AccountDrives(_http, _client, _state, new AccountDrivesOptions
@@ -51,6 +53,7 @@ public sealed class AccountSession : IAsyncDisposable
             AccountName = saved.ServerId,
             LabelOf = LabelOf,
             IsOn = IsOn,
+            PausedUntil = pausedUntil,
         });
         _drives.Changed += () => Changed?.Invoke();
     }
@@ -126,6 +129,21 @@ public sealed class AccountSession : IAsyncDisposable
     /// is opened again, which starts from what both sides have.
     /// </summary>
     public bool IsStateDamaged => _state.IsDamaged;
+
+    /// <summary>
+    /// Whether changes made here wait for something that may take longer than the usual moment, such as a file being closed.
+    /// </summary>
+    public bool HasWaitingChanges => _drives.Libraries.Any(library =>
+        library.Waiting > 0 || library.NotAllowed > 0 || library.Trouble is LibraryTrouble.NoSpace or LibraryTrouble.NotAllowed);
+
+    /// <summary>Asks the server about single files and folders: links to share them, pictures, and pages on the website.</summary>
+    public ItemClient Items { get; }
+
+    /// <inheritdoc cref="AccountDrives.PauseUntil"/>
+    public void PauseUntil(DateTimeOffset? until) => _drives.PauseUntil(until);
+
+    /// <inheritdoc cref="AccountDrives.FindUnsentAsync"/>
+    public Task<IReadOnlyList<UnsentFile>> FindUnsentAsync() => _drives.FindUnsentAsync();
 
     /// <summary>The account's drives, for Explorer's menu.</summary>
     internal AccountDrives Shown => _drives;

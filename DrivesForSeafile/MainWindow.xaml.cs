@@ -1,4 +1,4 @@
-using CloudDrives.Menu;
+using CloudDrives.Explorer;
 using DrivesForSeafile.Classes;
 using DrivesForSeafile.Services;
 using DrivesForSeafile.Windows;
@@ -66,11 +66,11 @@ public sealed partial class MainWindow : Window
         // one has no status in it.
         _tray.Update(RenderTrayIcon(), AboutContent.ProductName);
 
-        ExplorerMenu menu = ExplorerCommands.Start(Accounts);
+        ExplorerParts explorer = ExplorerCommands.Start(Accounts, DispatcherQueue);
 
         // These run in order when the person picks Exit, and when Windows shuts down or closes the app for an update.
         _host.AddExitStep("save settings", SettingsManager.Save);
-        _host.AddExitStep("leave Explorer's menu", menu.Dispose);
+        _host.AddExitStep("leave Explorer", explorer.Dispose);
         _host.AddExitStep("disconnect the drives", Accounts.Stop);
         _host.AddExitStep("remove the tray icon", _tray.Dispose);
 
@@ -135,13 +135,32 @@ public sealed partial class MainWindow : Window
 
     private void ShowMenu(int x, int y)
     {
-        new TrayMenu()
+        TrayMenu menu = new TrayMenu()
             .Add(UiText.Get("menu.open"), SettingsWindow.ShowInstance)
             .Add(UiText.Get("menu.check"), Accounts.Refresh)
+            .AddSeparator();
+
+        AddPause(menu)
+            .AddSeparator()
             .Add(UiText.Get("kit.settings.title"), SettingsWindow.ShowSettings)
             .Add(UiText.Get("menu.logs"), AppLogging.OpenLogsFolder)
             .AddSeparator()
             .Add(UiText.Get("menu.exit"), _host.Exit)
             .Show(_host.Hwnd, x, y);
+    }
+
+    /// <summary>Adds the choices for how long to pause, or the one that ends the pause.</summary>
+    private static TrayMenu AddPause(TrayMenu menu)
+    {
+        if (AccountService.PausedUntil is not null)
+        {
+            return menu.Add(UiText.Get("menu.resume"), () => Accounts.PauseUntil(null));
+        }
+
+        bool canPause = Accounts.Sessions.Count > 0;
+        return menu
+            .Add(UiText.Get("menu.pause-hour"), () => Accounts.PauseUntil(DateTimeOffset.UtcNow.AddHours(1)), enabled: canPause)
+            .Add(UiText.Get("menu.pause-day"), () => Accounts.PauseUntil(DateTimeOffset.UtcNow.AddHours(8)), enabled: canPause)
+            .Add(UiText.Get("menu.pause"), () => Accounts.PauseUntil(DateTimeOffset.MaxValue), enabled: canPause);
     }
 }

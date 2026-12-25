@@ -34,6 +34,9 @@ public enum DrivesStatus
 
     /// <summary>The server no longer accepts the sign-in. The person has to sign in again.</summary>
     SignedOut,
+
+    /// <summary>The person has everything wait that happens by itself. Files still open.</summary>
+    Paused,
 }
 
 /// <summary>What the app decides about an account's drives.</summary>
@@ -59,6 +62,9 @@ public sealed record AccountDrivesOptions
     /// <summary>Whether the drive with this key is turned on. Asked again every time the drives are arranged.</summary>
     public required Func<Drive, bool> IsOn { get; init; }
 
+    /// <summary>Until when the person paused syncing in an earlier run. Null when they did not.</summary>
+    public DateTimeOffset? PausedUntil { get; init; }
+
     /// <summary>
     /// How long the server has to go on saying that a library is gone before it is taken away here. A server that is just
     /// starting, or a page put up in its place, says the same for a moment.
@@ -77,6 +83,9 @@ public sealed class AccountDrives : IAsyncDisposable
     /// often.
     /// </summary>
     private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long to wait at least when a pause is about to end.</summary>
+    private static readonly TimeSpan ShortestWait = TimeSpan.FromMilliseconds(50);
 
     /// <summary>How often to ask which libraries there are, which is a larger answer and rarely changes.</summary>
     private static readonly TimeSpan ListEvery = TimeSpan.FromMinutes(5);
@@ -131,6 +140,12 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>New folders the server would not make a library for.</summary>
     private volatile IReadOnlyList<LibraryState> _refusedFolders = [];
 
+    /// <summary>Until when syncing is paused, as UTC ticks, so that it can be read from any thread. In the past when it is not.</summary>
+    private long _pausedUntil;
+
+    /// <summary>Whether the libraries were last told to wait.</summary>
+    private volatile bool _isPauseApplied;
+
     private Task _work = Task.CompletedTask;
     private DateTime _nextList = DateTime.MinValue;
 
@@ -147,6 +162,7 @@ public sealed class AccountDrives : IAsyncDisposable
         _account = account;
         _state = state;
         _options = options;
+        _pausedUntil = options.PausedUntil?.UtcTicks ?? 0;
         _connections = new LibraryConnections(http, account, state);
         _rules = new RulesWatch(http);
         Author author = new(options.AccountName, options.Device.Id, options.Device.Name, options.Device.AppVersion);
@@ -158,9 +174,14 @@ public sealed class AccountDrives : IAsyncDisposable
     /// </summary>
     public event Action? Changed;
 
-    public DrivesStatus Status => _serverStatus == DrivesStatus.UpToDate && Libraries.Any(library => library.IsSyncing)
-        ? DrivesStatus.Syncing
-        : _serverStatus;
+    public DrivesStatus Status => _serverStatus switch
+    {
+        DrivesStatus.UpToDate when IsPaused => DrivesStatus.Paused,
+        DrivesStatus.UpToDate when Libraries.Any(library => library.IsSyncing) => DrivesStatus.Syncing,
+        _ => _serverStatus,
+    };
+
+    private bool IsPaused => DateTime.UtcNow.Ticks < Volatile.Read(ref _pausedUntil);
 
     /// <summary>The libraries that there is something to say about. The rest are the same on both sides.</summary>
     public IReadOnlyList<LibraryState> Libraries =>
@@ -188,6 +209,46 @@ public sealed class AccountDrives : IAsyncDisposable
         _newLibraryRetry.Reset();
         TryAgainNow();
     }
+
+    /// <summary>
+    /// Has everything wait that is sent or brought in by itself. What is being sent stops, and goes on afterwards. Files and
+    /// folders still open.
+    /// </summary>
+    /// <param name="until">When it goes on by itself. Null to go on now.</param>
+    public void PauseUntil(DateTimeOffset? until)
+    {
+        Volatile.Write(ref _pausedUntil, until?.UtcTicks ?? 0);
+        ApplyPause();
+        RaiseIfChanged();
+        Wake();
+    }
+
+    /// <summary>
+    /// Lists everything in the drives that the server does not have like this yet. It is quick, does not ask the server, and
+    /// may be asked every few seconds.
+    /// </summary>
+    public async Task<IReadOnlyList<UnsentFile>> FindUnsentAsync()
+    {
+        List<UnsentFile> found = [];
+
+        foreach (MountedDrive drive in _mounted.Values)
+        {
+            foreach (LibraryFolder library in drive.Libraries.All)
+            {
+                found.AddRange(await library.FindUnsentAsync().ConfigureAwait(false));
+            }
+
+            if (drive.TakesNewLibraries)
+            {
+                found.AddRange(FindUnmadeLibraries(drive));
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>What the server knows a file, a folder or a library as. Null for anything outside this account's drives.</summary>
+    public DriveItem? FindItem(string fullPath) => _mounted.Values.Select(drive => drive.FindItem(fullPath)).FirstOrDefault(item => item is not null);
 
     /// <summary>Agrees to deletions that are held because there are so many. They are then made on the server too.</summary>
     public void AllowDeletions(string driveKey, string libraryId)
@@ -409,6 +470,7 @@ public sealed class AccountDrives : IAsyncDisposable
         try
         {
             await DropLostAsync().ConfigureAwait(false);
+            ApplyPause();
             LookAtDisk();
 
             if (_obstacles.Values.Any(IsOutOfTheWay))
@@ -422,7 +484,13 @@ public sealed class AccountDrives : IAsyncDisposable
                 await ArrangeAsync().ConfigureAwait(false);
             }
 
-            await MakeLibrariesAsync().ConfigureAwait(false);
+            if (!IsPaused)
+            {
+                await MakeLibrariesAsync().ConfigureAwait(false);
+            }
+
+            // Once more, because there may be new libraries by now.
+            ApplyPause();
             await StartRoundsAsync().ConfigureAwait(false);
 
             if (_retry.HasFailed)
@@ -435,7 +503,7 @@ public sealed class AccountDrives : IAsyncDisposable
 
             _retry.Reset();
             SetStatus(DrivesStatus.UpToDate);
-            return CheckEvery;
+            return UntilNextCheck();
         }
         catch (SeafileException e)
         {
@@ -457,6 +525,50 @@ public sealed class AccountDrives : IAsyncDisposable
             Logger.Error(e, "Checking the drives failed");
             Changed?.Invoke();
             return _retry.Fail();
+        }
+    }
+
+    /// <summary>
+    /// The usual pace, or less when a pause ends before that. What counts is whether this check was made during the pause, not
+    /// whether it still goes on: Windows can wake the app a moment too early, and a pause that ends in the middle of a check
+    /// would then last until the next one.
+    /// </summary>
+    private TimeSpan UntilNextCheck()
+    {
+        if (!_isPauseApplied)
+        {
+            return CheckEvery;
+        }
+
+        TimeSpan rest = TimeSpan.FromTicks(Volatile.Read(ref _pausedUntil) - DateTime.UtcNow.Ticks);
+        return rest < ShortestWait ? ShortestWait : rest < CheckEvery ? rest : CheckEvery;
+    }
+
+    private void ApplyPause()
+    {
+        bool isPaused = IsPaused;
+        _isPauseApplied = isPaused;
+
+        foreach (MountedDrive drive in _mounted.Values)
+        {
+            drive.SetPaused(isPaused);
+        }
+    }
+
+    /// <summary>Folders in a drive that are no library on the server yet, and so are nowhere else.</summary>
+    private UnsentFile[] FindUnmadeLibraries(MountedDrive drive)
+    {
+        try
+        {
+            HashSet<string> refused = [.. _refusedFolders.Select(folder => folder.Name)];
+            return [.. drive.Libraries.FindLoose().Select(name => new UnsentFile(
+                Path.Combine(drive.Folder, name),
+                name,
+                new UnsentItem(name, IsFolder: true, UnsentChange.Added, refused.Contains(name) ? UnsentReason.NotAllowed : UnsentReason.InLine)))];
+        }
+        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        {
+            return [];
         }
     }
 
@@ -792,10 +904,6 @@ public sealed class AccountDrives : IAsyncDisposable
         Wake();
     }
 
-    /// <summary>
-    /// Someone opened a file or folder that the server could not supply. That is often the first sign that it cannot be
-    /// reached, so find out now rather than at the next check.
-    /// </summary>
     /// <summary>Tells the app when the disk has become almost full, or no longer is.</summary>
     private void LookAtDisk()
     {
@@ -808,6 +916,10 @@ public sealed class AccountDrives : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Someone opened a file or folder that the server could not supply. That is often the first sign that it cannot be
+    /// reached, so find out now rather than at the next check.
+    /// </summary>
     private void OnFailed(Exception e)
     {
         if (e is DiskRoomException)
