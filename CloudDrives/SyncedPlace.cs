@@ -96,7 +96,7 @@ internal abstract class SyncedPlace : IDisposable
     {
         IsSyncing = _isShownBusy,
         Waiting = _last?.Waiting ?? 0,
-        NotAllowed = CanWrite ? _last?.NotAllowed ?? 0 : 0,
+        NotAllowed = TellsOfUnsent ? _last?.NotAllowed ?? 0 : 0,
         HoldsDeletions = _last?.HeldDeletions > 0,
         HoldsRemovals = _last?.HeldRemovals > 0,
         Trouble = _isGone ? LibraryTrouble.Gone : _trouble,
@@ -192,12 +192,12 @@ internal abstract class SyncedPlace : IDisposable
     /// <returns>Null when there is nothing.</returns>
     public abstract DriveItem? Describe(string relative);
 
-    /// <summary>Lists what changed here and is not on the server yet. Empty for a library that may only be read.</summary>
+    /// <summary>Lists what changed here and is not on the server yet.</summary>
     public async Task<IReadOnlyList<UnsentFile>> FindUnsentAsync()
     {
         try
         {
-            IReadOnlyList<UnsentItem> items = CanWrite ? await _sync.FindUnsentAsync(ListPatience, _stop.Token).ConfigureAwait(false) : [];
+            IReadOnlyList<UnsentItem> items = TellsOfUnsent ? await _sync.FindUnsentAsync(ListPatience, _stop.Token).ConfigureAwait(false) : [];
             return [.. items.Select(item => new UnsentFile(FullPath(item.Path), $"{Name}/{item.Path}", item))];
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException || PlaceholderFolder.IsExpected(e))
@@ -354,12 +354,21 @@ internal abstract class SyncedPlace : IDisposable
         _stop.Dispose();
     }
 
+    /// <summary>Cancelled when the place is let go.</summary>
+    protected CancellationToken Closing => _stop.Token;
+
     /// <summary>Looks after what has to be right before a round.</summary>
     /// <returns>Whether one can be started now.</returns>
     protected virtual bool GetReady() => true;
 
     /// <summary>Whether the folder is there. Nobody looks at what is open in it, or protects anything, while it is not.</summary>
     protected virtual bool IsThere => true;
+
+    /// <summary>
+    /// Whether to say what is not on the server. A drive has no need to for a library that may only be read, because Windows
+    /// refuses every change in it.
+    /// </summary>
+    protected virtual bool TellsOfUnsent => CanWrite;
 
     /// <summary>One round. It is given up when the app is closed or the person pauses syncing.</summary>
     protected virtual Task<SyncResult> RunRoundAsync(string? head, CancellationToken cancellation) => _sync.RunAsync(head, cancellation);

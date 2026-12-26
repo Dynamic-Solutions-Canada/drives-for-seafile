@@ -62,6 +62,10 @@ internal static class SyncRoots
         return roots;
     }
 
+    /// <summary>Finds a drive that Windows has and whose folder is there. Null for any other.</summary>
+    /// <param name="id">Its <see cref="IdFor"/>.</param>
+    public static RegisteredRoot? Find(string id) => GetAll().FirstOrDefault(root => root.Id == id && root.Folder.Length > 0);
+
     /// <summary>
     /// Whether a folder is in a drive as far as Windows is concerned. It stops being so when anything unregisters the drive,
     /// and everything that was not downloaded disappears with that.

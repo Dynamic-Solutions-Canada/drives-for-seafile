@@ -197,6 +197,7 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
             IReadOnlyList<string> all = await SettleAsync(person, library, folder);
             Check(late.All(name => all.Contains($"{name} = {new string('l', large)}")), "what was downloaded late is whole");
             Check(all.Contains("here.txt = " + new string('h', large)), "the new version is here whole");
+            Check(!all.Any(item => item.Contains("SFConflict", StringComparison.Ordinal)), "no second copy of what only changed on the server");
             Check(!isSaved || all.Contains("mine.txt = mine"), "what was saved here is there");
             await DownloadsAgainAsync(huge, hash, filler);
             Equal(50, all.Count(item => item.StartsWith("Many/", StringComparison.Ordinal) && !item.EndsWith('/')), "the new files");
@@ -818,6 +819,13 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
 
         IReadOnlyList<string> both = await SettleAsync(person, library, folder);
         Equal(7, both.Count(line => line.Contains('=')), "files on both sides");
+
+        // The same the other way round: new files and folders that deep, from the server.
+        string inner = Path.GetRelativePath(folder, deep).Replace('\\', '/');
+        await person.UploadAsync(library, inner + "/from the server.txt", "deep too"u8.ToArray());
+        await person.UploadAsync(library, inner + "/deeper/" + new string('z', 100) + ".txt", "deeper"u8.ToArray());
+        await RefreshUntilAsync(() => ReadOrNothing(Path.Combine(deep, "from the server.txt")) == "deep too", "a new file that deep is shown");
+        await RefreshUntilAsync(() => ReadOrNothing(Path.Combine(deep, "deeper", new string('z', 100) + ".txt")) == "deeper", "so is one in a new folder");
         Check(both.Contains("read only.txt = protected") && both.Contains("busy.txt = busy"), "the protected and the busy file are there");
 
         // A file with the read-only mark is changed and deleted from elsewhere like any other.

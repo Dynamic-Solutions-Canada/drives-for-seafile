@@ -27,7 +27,13 @@ publish() {
 }
 
 start_vm() {
-    [[ "$in_session" == --in-session ]] && return
+    if [[ "$in_session" == --in-session ]]; then
+        # Everything below counts on being rolled back. On the VM itself it would stay, for every project that uses it.
+        "$tools/vm/remote.sh" status win11 | grep -q "throwaway session: open" && return
+        echo "run-windows.sh: win11 is not in a throwaway session; start one with vm/remote.sh session-start" >&2
+        exit 1
+    fi
+
     app_test_lock
     "$tools/vm/remote.sh" session-start win11
     app_test_wait 8
@@ -74,7 +80,7 @@ _app_test_copy live-tests/CloudDrives.Live.Tests/check.ps1 C:/cloud-drives-test/
 _app_test_copy "$program.zip" C:/cloud-drives-test/program.zip
 
 # Everything together takes about a quarter of an hour.
-output="$(app_test_ps "$guest\\run-interactive.ps1" -Script "$guest\\check.ps1" -TimeoutSeconds 1800)"
+output="$(app_test_ps "$guest\\run-interactive.ps1" -Script "$guest\\check.ps1" -TimeoutSeconds 2700)"
 printf '%s\n' "$output"
 mkdir -p .artifacts
 scp -q "${APP_TEST_OPTS[@]}" -P "$APP_TEST_PORT" "$APP_TEST_USER@127.0.0.1:C:/cloud-drives-test/host.log" .artifacts/cloud-drives-host.log || true

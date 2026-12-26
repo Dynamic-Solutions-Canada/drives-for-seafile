@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using SeafileSync.Folders;
 using SeafileSync.Sync;
 using SeafileSync.Tests;
@@ -15,6 +17,7 @@ internal sealed partial class DiskScenarios
     public (string Name, Func<Task> Body)[] All =>
     [
         ("disk: a new version takes over what the person set on the file", In(KeepsAttributes)),
+        ("disk: a new version is no less secret than the one it replaces", In(KeepsSecrecy)),
         ("disk: a download that cannot be put in place goes on waiting as it was", In(GoesOnWaiting)),
         ("disk: nothing is put over a file that changed or is open", In(ReplacesNothingElse)),
         ("disk: what a program has open is neither read nor deleted while it may be written to", In(LeavesOpenFiles)),
@@ -26,6 +29,29 @@ internal sealed partial class DiskScenarios
         ("disk: a new date and new rights change nothing else", In(ChangesOnlyWhatWasAsked)),
         ("disk: a folder with thousands of items is listed whole", In(ListsLargeFolders)),
     ];
+
+    private void KeepsSecrecy(string folder)
+    {
+        string path = Path.Combine(folder, "secret.txt");
+        string plain = Path.Combine(folder, "plain.txt");
+        File.WriteAllText(path, "old");
+        File.WriteAllText(plain, "old");
+        File.Encrypt(path);
+        FileInfo file = new(path);
+        FileSecurity rights = file.GetAccessControl();
+        rights.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        rights.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        file.SetAccessControl(rights);
+        string wanted = file.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+        string usual = new FileInfo(plain).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+
+        Check(_disk.Put(Download(folder, "new"), path, _disk.Find(path)) && _disk.Put(Download(folder, "new"), plain, _disk.Find(plain)), "new versions to be put in place");
+        Equal("new", File.ReadAllText(path), "contents");
+        Check(File.GetAttributes(path).HasFlag(FileAttributes.Encrypted), "the file to be encrypted still");
+        Equal(wanted, file.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access), "who may read it");
+        Check(!File.GetAttributes(plain).HasFlag(FileAttributes.Encrypted), "another file not to be encrypted");
+        Equal(usual, new FileInfo(plain).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access), "who may read the other");
+    }
 
     private void KeepsAttributes(string folder)
     {

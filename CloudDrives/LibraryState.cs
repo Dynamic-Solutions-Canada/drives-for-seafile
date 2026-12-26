@@ -38,6 +38,12 @@ public enum LibraryTrouble
     /// <summary>Another folder is in the place of the one that was chosen for syncing. The person has to say whether it is to be used.</summary>
     FolderReplaced,
 
+    /// <summary>
+    /// Windows now keeps the person's Documents, or another usual folder, in another place than the one that is synced, as
+    /// when OneDrive took it over. What is gone from here was then moved, and is not deleted on the server.
+    /// </summary>
+    FolderMoved,
+
     /// <summary>The folder on the server that a folder here is synced with is not there any more, or has another name.</summary>
     CloudFolderGone,
 
@@ -69,6 +75,12 @@ public sealed record LibraryState(string DriveKey, string LibraryId, string Name
     /// </summary>
     public int NotAllowed { get; init; }
 
+    /// <summary>How many files of a synced folder the server could not give, although it could be reached. They are tried again.</summary>
+    public int NotDownloaded { get; init; }
+
+    /// <summary>Whether a synced folder's library may only be read, so that nothing that is changed here gets there.</summary>
+    public bool IsReadOnly { get; init; }
+
     /// <summary>
     /// True when so many files were deleted here that the server keeps them until someone agrees. It is not known how
     /// many, only that there are more than <see cref="SeafileSync.Sync.LibrarySync.MostDeletions"/>.
@@ -86,5 +98,5 @@ public sealed record LibraryState(string DriveKey, string LibraryId, string Name
     public bool IsFolder => SeafileSync.Folders.FolderPair.IsKey(DriveKey);
 
     /// <summary>True when there is something to say about it.</summary>
-    public bool IsNoteworthy => IsSyncing || Waiting > 0 || NotAllowed > 0 || HoldsDeletions || HoldsRemovals || Trouble != LibraryTrouble.None;
+    public bool IsNoteworthy => IsSyncing || Waiting > 0 || NotAllowed > 0 || NotDownloaded > 0 || IsReadOnly || HoldsDeletions || HoldsRemovals || Trouble != LibraryTrouble.None;
 }

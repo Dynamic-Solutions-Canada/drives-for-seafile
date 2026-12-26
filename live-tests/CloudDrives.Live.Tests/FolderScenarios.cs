@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using SeafileSync.Tests;
 using static SeafileSync.Tests.Harness;
@@ -5,7 +6,7 @@ using static SeafileSync.Tests.Harness;
 namespace CloudDrives.Tests;
 
 /// <summary>Syncs ordinary folders with the server the way a person's Documents are.</summary>
-internal sealed class FolderScenarios(TestServer administrator, TestServer person, HostControl host) : DriveUse(host)
+internal sealed partial class FolderScenarios(TestServer administrator, TestServer person, HostControl host) : DriveUse(host)
 {
     /// <summary>Long enough for a change to get across when nothing holds it back.</summary>
     private static readonly TimeSpan WouldHaveArrived = TimeSpan.FromSeconds(8);
@@ -18,6 +19,8 @@ internal sealed class FolderScenarios(TestServer administrator, TestServer perso
         ("folder: what is on both sides becomes the same, and stays so", SyncsBothWays),
         ("folder: only a part of a library is synced", SyncsPart),
         ("folder: one that is away or replaced deletes nothing", StopsWhileAway),
+        ("folder: one that Windows keeps elsewhere from now on stops, and deletes nothing", StopsWhenMovedByWindows),
+        ("folder: once its library may only be read, it says so and lists what stays here", SaysWhenReadOnly),
         ("folder: emptying either side asks first", AsksBeforeEmptying),
         ("folder: documents are locked while they are open, and others' locks count", LocksDocuments),
         ("folder: what a program writes to a file it keeps open is sent", SendsOpenFiles),
@@ -128,6 +131,70 @@ internal sealed class FolderScenarios(TestServer administrator, TestServer perso
         File.WriteAllText(Path.Combine(folder, "after.txt"), "after");
         await Wait.UntilAsync(async () => await person.ReadAsync(library, "after.txt") == "after", "a change is noticed again");
         await UnpairAsync("away");
+    }
+
+    /// <summary>What OneDrive does when someone turns on its backup of a folder: it moves the files, and has Windows use its own.</summary>
+    private async Task StopsWhenMovedByWindows()
+    {
+        string library = await person.CreateLibraryAsync("Videos");
+        string usual = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        string folder = NewFolder("Videos");
+        string elsewhere = NewFolder("Taken over");
+        await person.UploadAsync(library, "a.txt", "a"u8.ToArray());
+        await person.UploadAsync(library, "b.txt", "b"u8.ToArray());
+
+        try
+        {
+            KeepVideosIn(folder);
+            await PairAsync("videos", folder, library);
+            await FolderSettlesAsync("videos", library, folder);
+            KeepVideosIn(elsewhere);
+            File.Move(Path.Combine(folder, "a.txt"), Path.Combine(elsewhere, "a.txt"));
+            await RefreshUntilAsync(async () => (await Host.SendAsync("folder videos")).Contains("trouble=FolderMoved", StringComparison.Ordinal), "the app says that Windows keeps it elsewhere");
+            await Task.Delay(WouldHaveArrived);
+            Same(["a.txt = a", "b.txt = b"], await person.ReadAllAsync(library), "the server");
+
+            // Back again, as when the backup is turned off.
+            File.Move(Path.Combine(elsewhere, "a.txt"), Path.Combine(folder, "a.txt"));
+            KeepVideosIn(folder);
+            Same(["a.txt = a", "b.txt = b"], await FolderSettlesAsync("videos", library, folder), "both sides at last");
+        }
+        finally
+        {
+            KeepVideosIn(usual);
+        }
+
+        await UnpairAsync("videos");
+    }
+
+    private static void KeepVideosIn(string folder)
+    {
+        Guid videos = new("18989B1D-99B5-455B-841C-AB7C74E4DDFC");
+        Marshal.ThrowExceptionForHR(SHSetKnownFolderPath(in videos, 0, 0, folder));
+    }
+
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int SHSetKnownFolderPath(in Guid folder, uint flags, nint token, string path);
+
+    private async Task SaysWhenReadOnly()
+    {
+        string library = await administrator.CreateLibraryAsync("Lent");
+        await administrator.ShareAsync(library, person, "rw");
+        await administrator.UploadAsync(library, "a.txt", "a"u8.ToArray());
+        string folder = NewFolder("Lent");
+        await PairAsync("lent", folder, library);
+        await FolderSettlesAsync("lent", library, folder);
+        await administrator.ChangeShareAsync(library, person, "r");
+        await RefreshUntilAsync(async () => (await Host.SendAsync("folder lent")).Contains("read-only=True", StringComparison.Ordinal), "the app says that it may only be read");
+        File.WriteAllText(Path.Combine(folder, "mine.txt"), "mine");
+        await RefreshUntilAsync(async () => (await Host.SendAsync("unsent")).Contains("mine.txt Added NotAllowed", StringComparison.Ordinal), "a new file is listed as staying here");
+        Same(["a.txt = a"], await administrator.ReadAllAsync(library), "the server");
+
+        // Not shared any more at all. The files stay, and someone has to say where they belong now.
+        await administrator.EndShareAsync(library, person);
+        await RefreshUntilAsync(async () => (await Host.SendAsync("folder lent")).Contains("trouble=Gone", StringComparison.Ordinal), "the app says that the library is gone");
+        Same(["a.txt = a", "mine.txt = mine"], ReadAll(folder), "the folder");
+        await UnpairAsync("lent");
     }
 
     private async Task AsksBeforeEmptying()

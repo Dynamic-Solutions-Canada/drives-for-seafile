@@ -55,7 +55,8 @@ internal sealed class SyncedFolder : SyncedPlace, IAsyncDisposable
             return state with
             {
                 IsSyncing = state.IsSyncing || downloads.IsWorking,
-                Waiting = state.Waiting + downloads.Failed,
+                NotDownloaded = downloads.Failed,
+                IsReadOnly = !CanWrite,
                 Trouble = trouble == LibraryTrouble.None && downloads.IsShortOfRoom ? LibraryTrouble.DiskFull : trouble,
             };
         }
@@ -119,10 +120,10 @@ internal sealed class SyncedFolder : SyncedPlace, IAsyncDisposable
     {
         try
         {
-            await _folder.Sync.KeepRemovedAsync().ConfigureAwait(false);
+            await _folder.Sync.KeepRemovedAsync(Closing).ConfigureAwait(false);
             Notice(null);
         }
-        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException || PlaceholderFolder.IsExpected(e))
         {
             Logger.Info("Files could not be kept now: {0}", e.Message);
         }
@@ -137,7 +138,8 @@ internal sealed class SyncedFolder : SyncedPlace, IAsyncDisposable
 
         try
         {
-            if (IsThere)
+            // Also when Windows uses another folder now: this one is still the person's.
+            if (FindFolderTrouble() is LibraryTrouble.None or LibraryTrouble.FolderMoved)
             {
                 UpdateProtection();
             }
@@ -158,6 +160,10 @@ internal sealed class SyncedFolder : SyncedPlace, IAsyncDisposable
     }
 
     protected override bool IsThere => _folder.IsIntact;
+
+    /// <inheritdoc/>
+    /// <remarks>Nothing keeps the person from changing files in their own folder, so they have to know that these stay here.</remarks>
+    protected override bool TellsOfUnsent => true;
 
     protected override ChangeRules ProtectedBy => _isEnding ? ChangeRules.None : base.ProtectedBy;
 
@@ -235,7 +241,16 @@ internal sealed class SyncedFolder : SyncedPlace, IAsyncDisposable
             return LibraryTrouble.None;
         }
 
-        return Directory.Exists(Pair.Folder) ? LibraryTrouble.FolderReplaced : LibraryTrouble.FolderMissing;
+        try
+        {
+            string? present = _disk.IdentityOf(Pair.Folder);
+            return present is null ? LibraryTrouble.FolderMissing : present == Pair.Identity ? LibraryTrouble.FolderMoved : LibraryTrouble.FolderReplaced;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Nobody may look into it now, which does not make it another folder.
+            return LibraryTrouble.FolderMissing;
+        }
     }
 
     /// <summary>Has Windows tell about changes, and looks at everything once, because nobody told about those before.</summary>
@@ -260,18 +275,24 @@ internal sealed class SyncedFolder : SyncedPlace, IAsyncDisposable
 
     /// <param name="path">What changed, relative to the folder, or null when it could be anything.</param>
     /// <param name="isGone">Whether it was deleted or moved away.</param>
-    private void OnNoticed(string? path, bool isGone)
+    /// <returns>False for this app's own downloads. A long one would otherwise have the server asked every few seconds.</returns>
+    private bool OnNoticed(string? path, bool isGone)
     {
         if (path is null)
         {
             Notice(null);
+            return true;
         }
-        else if (!DownloadNames.IsDownload(System.IO.Path.GetFileName(path)))
+
+        if (DownloadNames.IsDownload(System.IO.Path.GetFileName(path)))
         {
-            string relative = path.Replace('\\', '/');
-            _folder.NoticeItem(relative, isGone);
-            NoticeItem(relative, isGone);
+            return false;
         }
+
+        string relative = path.Replace('\\', '/');
+        _folder.NoticeItem(relative, isGone);
+        NoticeItem(relative, isGone);
+        return true;
     }
 
     private void OnArrived()

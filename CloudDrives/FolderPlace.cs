@@ -8,7 +8,11 @@ namespace CloudDrives;
 /// <param name="Problem">Why it cannot be synced, or none.</param>
 /// <param name="Folder">Its full path, without links or drive letters that stand for another folder.</param>
 /// <param name="Identity">What tells it from any folder that takes its place later. Empty when there is a problem.</param>
-public sealed record ChosenFolder(FolderProblem Problem, string Folder, string Identity);
+public sealed record ChosenFolder(FolderProblem Problem, string Folder, string Identity)
+{
+    /// <summary>Which of the person's usual folders it is, or null. See <see cref="UsualFolders"/>.</summary>
+    public string? UsualFolder { get; init; }
+}
 
 /// <summary>Finds out whether a folder of this computer can be synced.</summary>
 public static class FolderPlace
@@ -31,7 +35,7 @@ public static class FolderPlace
             string? identity = problem == FolderProblem.None ? new WindowsDisk().IdentityOf(real) : null;
             return problem == FolderProblem.None && identity is null
                 ? new ChosenFolder(FolderProblem.Missing, real, string.Empty)
-                : new ChosenFolder(problem, real, identity ?? string.Empty);
+                : new ChosenFolder(problem, real, identity ?? string.Empty) { UsualFolder = UsualFolders.NameOf(real) };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
         {
@@ -46,14 +50,14 @@ public static class FolderPlace
             return FolderProblem.NotFixed;
         }
 
-        DriveInfo disk = new(Path.GetPathRoot(folder)!);
+        DiskKind disk = DiskKind.Of(folder);
 
-        if (disk.DriveType != DriveType.Fixed)
+        if (!disk.IsFixed)
         {
             return FolderProblem.NotFixed;
         }
 
-        if (!disk.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase))
+        if (!disk.IsNtfs)
         {
             return FolderProblem.WrongFormat;
         }

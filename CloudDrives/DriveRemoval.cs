@@ -1,5 +1,6 @@
 using NLog;
 using SeafileSync.Local;
+using Windows.Win32.Foundation;
 
 namespace CloudDrives;
 
@@ -73,10 +74,27 @@ internal static class DriveRemoval
         return folder?.Identity is { Key: SyncedTree.Top } identity ? identity.LibraryId : string.Empty;
     }
 
+    /// <summary>Whether Windows lets anyone look into a drive that is not connected.</summary>
+    private static bool CanBeListed(string folder)
+    {
+        try
+        {
+            ListedItem.In(folder);
+            return true;
+        }
+        catch (IOException e) when (FileHandles.Code(e) == (int)WIN32_ERROR.ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING)
+        {
+            return false;
+        }
+    }
+
     private static void Remove(RegisteredRoot registered, bool keepDownloaded)
     {
         if (Directory.Exists(registered.Folder))
         {
+            // Windows refuses to list a drive that was registered and never connected, as when the app was stopped in between.
+            using DriveConnection? connection = CanBeListed(registered.Folder) ? null : DriveConnection.Open(registered.Folder, NoContents.Instance);
+
             foreach (string library in Directory.EnumerateDirectories(registered.Folder).ToArray())
             {
                 RemoveLibrary(library, keepDownloaded);

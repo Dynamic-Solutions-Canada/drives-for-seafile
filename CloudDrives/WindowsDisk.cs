@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
+using NLog;
 using SeafileSync.Folders;
 using SeafileSync.Sync;
 using Windows.Win32;
@@ -17,6 +20,8 @@ internal sealed unsafe partial class WindowsDisk : IDisk
     /// <summary>What a person can set on a file, which a new version of it takes over.</summary>
     private const FileAttributes Settable =
         FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive | FileAttributes.NotContentIndexed;
+
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
     /// <summary>On a file whose contents would have to be fetched from somewhere when it is read.</summary>
     private const FileAttributes NotHere = FileAttributes.Offline | (FileAttributes)0x00040000 | Placeholders.NotFullyHere;
@@ -77,6 +82,14 @@ internal sealed unsafe partial class WindowsDisk : IDisk
             return null;
         }
 
+        return IdentityOf(handle);
+    }
+
+    public bool IsStillUsual(string? usualFolder, string folder) => UsualFolders.IsStill(usualFolder, folder);
+
+    /// <summary>The number of the disk and that of the item on it, with "-" between them.</summary>
+    public static string IdentityOf(SafeFileHandle handle)
+    {
         FILE_ID_INFO id = FileHandles.Get<FILE_ID_INFO>(handle, FILE_INFO_BY_HANDLE_CLASS.FileIdInfo);
         return $"{id.VolumeSerialNumber:x16}-{FileHandles.Name(id.FileId)}";
     }
@@ -166,14 +179,18 @@ internal sealed unsafe partial class WindowsDisk : IDisk
             return false;
         }
 
-        using SafeFileHandle arrived = OpenToChange(download, FILE_ACCESS_RIGHTS.DELETE | FILE_ACCESS_RIGHTS.FILE_WRITE_ATTRIBUTES) ?? throw new FileNotFoundException(download);
+        if (there is not null)
+        {
+            TakeOverSecrecy(there, path, download);
+        }
+
+        using SafeFileHandle arrived = OpenToChange(download, FILE_ACCESS_RIGHTS.DELETE | FILE_ACCESS_RIGHTS.FILE_WRITE_ATTRIBUTES | FILE_ACCESS_RIGHTS.FILE_APPEND_DATA) ?? throw new FileNotFoundException(download);
         FILE_BASIC_INFO hidden = FileHandles.Get<FILE_BASIC_INFO>(arrived, FILE_INFO_BY_HANDLE_CLASS.FileBasicInfo);
         FileHandles.Set(arrived, FILE_INFO_BY_HANDLE_CLASS.FileBasicInfo, Appearance(there));
 
         try
         {
             Rename(arrived, path, replaces: replaced is not null);
-            return true;
         }
         catch (IOException e)
         {
@@ -186,6 +203,40 @@ internal sealed unsafe partial class WindowsDisk : IDisk
             }
 
             throw;
+        }
+
+        // What the app remembers can be on another disk. If the power failed and only that had been written down, the file
+        // would look deleted at the next start.
+        if (!PInvoke.FlushFileBuffers(arrived))
+        {
+            Logger.Info("The name of a new file could not be written down at once: {0}", Marshal.GetLastPInvokeErrorMessage());
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Gives a download what keeps others from reading the file that it replaces: Windows' encryption, and rights that someone
+    /// gave to this very file. A new file only has what comes from its folder.
+    /// </summary>
+    /// <exception cref="IOException">That is not possible, and then the old version stays.</exception>
+    private static void TakeOverSecrecy(SafeFileHandle there, string path, string download)
+    {
+        if (AttributesOf(there).HasFlag(FileAttributes.Encrypted) && !File.GetAttributes(Placeholders.LongPath(download)).HasFlag(FileAttributes.Encrypted))
+        {
+            if (!PInvoke.EncryptFile(Placeholders.LongPath(download)))
+            {
+                throw FileHandles.Failure(Marshal.GetLastPInvokeError());
+            }
+        }
+
+        FileSecurity rights = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+
+        if (rights.AreAccessRulesProtected || rights.GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier)).Count > 0)
+        {
+            FileSecurity same = new();
+            same.SetSecurityDescriptorSddlForm(rights.GetSecurityDescriptorSddlForm(AccessControlSections.Access), AccessControlSections.Access);
+            new FileInfo(download).SetAccessControl(same);
         }
     }
 
@@ -287,8 +338,6 @@ internal sealed unsafe partial class WindowsDisk : IDisk
     /// </summary>
     public static string? RealPath(string folder)
     {
-        const int longestPath = 32768;
-        const string start = @"\\?\";
         using SafeFileHandle handle = PInvoke.CreateFile(
             Placeholders.LongPath(folder),
             (uint)Looking,
@@ -298,11 +347,14 @@ internal sealed unsafe partial class WindowsDisk : IDisk
             FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_BACKUP_SEMANTICS,
             null);
 
-        if (handle.IsInvalid)
-        {
-            return null;
-        }
+        return handle.IsInvalid ? null : RealPath(handle);
+    }
 
+    /// <summary>The full path of an item that is open, or null when Windows does not say.</summary>
+    public static string? RealPath(SafeFileHandle handle)
+    {
+        const int longestPath = 32768;
+        const string start = @"\\?\";
         char[] buffer = new char[longestPath];
         uint length;
 

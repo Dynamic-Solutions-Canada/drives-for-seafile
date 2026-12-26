@@ -29,16 +29,29 @@ public enum PlaceProblem
     NotAllowed,
 }
 
+/// <summary>What keeps a drive from being shown.</summary>
+public enum DriveObstacleKind
+{
+    /// <summary>Something is in its folder that this app knows nothing about, most likely from an earlier installation.</summary>
+    InTheWay,
+
+    /// <summary>The disk it is on is not connected.</summary>
+    DiskMissing,
+
+    /// <summary>Someone renamed or moved its folder while the app was closed, and it cannot be put back now.</summary>
+    Moved,
+
+    /// <summary>Windows did not take it, also not after several attempts. That is tried again every few minutes.</summary>
+    Refused,
+}
+
 /// <summary>Why a drive that is turned on is not shown.</summary>
 /// <param name="Folder">The folder this is about.</param>
-/// <param name="IsDiskMissing">
-/// Whether the disk it is on is not connected. Otherwise something is in the folder that this app knows nothing about,
-/// most likely from an earlier installation.
-/// </param>
-public sealed record DriveObstacle(string Folder, bool IsDiskMissing);
+/// <param name="Kind">What is in the way.</param>
+public sealed record DriveObstacle(string Folder, DriveObstacleKind Kind);
 
 /// <summary>Thrown when a drive cannot be shown before the person did something about it.</summary>
-internal sealed class DriveObstacleException(DriveObstacle obstacle) : IOException($"A drive is not shown. Disk missing: {obstacle.IsDiskMissing}")
+internal sealed class DriveObstacleException(DriveObstacle obstacle, Exception? inner = null) : IOException($"A drive is not shown: {obstacle.Kind}", inner)
 {
     public DriveObstacle Obstacle => obstacle;
 }
@@ -63,14 +76,14 @@ public static class DrivePlace
 
         try
         {
-            DriveInfo disk = new(Path.GetPathRoot(folder)!);
+            DiskKind disk = DiskKind.Of(folder);
 
-            if (disk.DriveType != DriveType.Fixed)
+            if (!disk.IsFixed)
             {
                 return PlaceProblem.NotFixed;
             }
 
-            if (!disk.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase))
+            if (!disk.IsNtfs)
             {
                 return PlaceProblem.WrongFormat;
             }
@@ -115,7 +128,7 @@ public static class DrivePlace
             if (!Directory.Exists(Path.GetPathRoot(place)))
             {
                 // Going on elsewhere would leave two folders for one drive once the disk is back.
-                throw new DriveObstacleException(new DriveObstacle(place, IsDiskMissing: true));
+                throw new DriveObstacleException(new DriveObstacle(place, DriveObstacleKind.DiskMissing));
             }
         }
 
@@ -138,7 +151,7 @@ public static class DrivePlace
 
             if (!known.Contains(folder))
             {
-                throw new DriveObstacleException(new DriveObstacle(folder, IsDiskMissing: false));
+                throw new DriveObstacleException(new DriveObstacle(folder, DriveObstacleKind.InTheWay));
             }
         }
     }

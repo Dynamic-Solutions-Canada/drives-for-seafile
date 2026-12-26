@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using SeafileSync.Local;
 using SeafileSync.Tests;
 using static SeafileSync.Tests.Harness;
 
@@ -17,6 +18,7 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         ("a folder with 2,500 files is listed whole", ListsALargeFolder),
         ("a large file is read whole and in pieces", ReadsALargeFile),
         ("a library that is shared to read only refuses every change", IsReadOnly),
+        ("a drive that was only half made is shown, or goes", MendsHalfMadeDrives),
         ("changes on the server show up", ShowsChanges),
         ("a file that is open is changed once it is closed", WaitsForAnOpenFile),
         ("always keep downloads, and freeing up space drops the contents", KeepsAndFrees),
@@ -134,6 +136,51 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
 
         await Host.SendAsync("on main");
         await Wait.UntilAsync(() => !Directory.Exists(drive), "the drive is gone");
+    }
+
+    /// <summary>
+    /// Windows refuses to list a drive that was registered again and not connected yet, to a program that has no other drive
+    /// connected. The app was once stuck on that until its next start.
+    /// </summary>
+    private async Task MendsHalfMadeDrives()
+    {
+        const string name = "Seafile - Shared with me";
+        const string key = "shared-with-me";
+        string library = await administrator.CreateLibraryAsync("Half made");
+        await administrator.UploadAsync(library, "a.txt", "a"u8.ToArray());
+        await administrator.ShareAsync(library, person, "rw");
+        string drive = Path.Combine(TestFolder.Drives, name);
+        string folder = Path.Combine(drive, "Half made");
+        string id = SyncRoots.IdFor("test", key);
+        RegisteredRoot half = new(id, drive, name);
+
+        await Host.SendAsync($"on main,{key}");
+        await RefreshUntilAsync(() => File.Exists(Path.Combine(folder, "a.txt")), "the drive shows its library");
+        Equal("a", File.ReadAllText(Path.Combine(folder, "a.txt")), "a file in it");
+
+        // While the app is closed, something takes the drive away. The app then registers it, and is stopped right after that.
+        await Host.StopAsync();
+        File.WriteAllText(Path.Combine(folder, "new.txt"), "new");
+        SyncRoots.Unregister(id);
+        await SyncRoots.RegisterAsync(half, DriveHost.DriveIcon, CancellationToken.None);
+        await RefusedAsync(() => ListedItem.In(drive), "listing a drive that is not connected");
+
+        // Signing out takes it away all the same, and leaves what was not sent.
+        using (StateDatabase state = StateDatabase.Open(TestFolder.State))
+        {
+            DriveRemoval.Remove("test", key, state);
+        }
+
+        Check(SyncRoots.Find(id) is null, "Windows does not have the drive any more");
+        Equal("new", File.ReadAllText(Path.Combine(folder, "new.txt")), "what was not sent");
+
+        // Otherwise the next start shows it, and sends that.
+        await SyncRoots.RegisterAsync(half, DriveHost.DriveIcon, CancellationToken.None);
+        await Host.StartAsync();
+        await RefreshUntilAsync(async () => (await administrator.ReadAllAsync(library)).Contains("new.txt = new"), "what was not sent is on the server");
+        await SettleAsync(administrator, library, folder);
+        await Host.SendAsync("on main");
+        await RefreshUntilAsync(() => !Directory.Exists(drive), "the drive is gone");
     }
 
     private async Task ShowsChanges()

@@ -40,6 +40,9 @@ internal sealed class DriveConnection : IDisposable
     /// <summary>The folders whose deletion was tried and taken back, and when.</summary>
     private readonly ConcurrentDictionary<string, long> _triedFolders = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Ends once the drive knows what is in it. Until then every question that needs that waits.</summary>
+    private readonly TaskCompletionSource _isReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private GCHandle _self;
     private CF_CONNECTION_KEY _key;
 
@@ -56,15 +59,21 @@ internal sealed class DriveConnection : IDisposable
     /// <summary>Whether a file could not be opened because the disk is almost full, and it still is.</summary>
     public bool IsDiskShort => _room.IsShort;
 
-    /// <summary>Connects a drive.</summary>
+    /// <summary>
+    /// Connects a drive. This comes before anything else that is done with its folder: Windows may refuse to list one that
+    /// was registered and not connected yet, and goes on refusing until it is.
+    /// </summary>
     /// <param name="folder">The registered folder.</param>
-    /// <param name="contents">Answers the questions.</param>
+    /// <param name="contents">Answers the questions, from <see cref="StartAnswering"/> on.</param>
     public static DriveConnection Open(string folder, IDriveContents contents)
     {
         DriveConnection connection = new(folder, contents);
         connection.Connect(folder);
         return connection;
     }
+
+    /// <summary>Lets the questions be answered that came since the drive was connected, and all later ones.</summary>
+    public void StartAnswering() => _isReady.TrySetResult();
 
     public void Dispose()
     {
@@ -86,6 +95,8 @@ internal sealed class DriveConnection : IDisposable
         {
             question.Cancel();
         }
+
+        _isReady.TrySetCanceled();
     }
 
     private unsafe void Connect(string folder)
@@ -134,7 +145,7 @@ internal sealed class DriveConnection : IDisposable
         Question question = new(info, parameters->Anonymous.FetchData.RequiredFileOffset, parameters->Anonymous.FetchData.RequiredLength);
         PlaceholderIdentity? identity = IdentityOf(info);
         long fileSize = info->FileSize;
-        Logger.Debug("What is in {0}, {1} bytes from {2}?", connection.Relative(info->NormalizedPath), question.Length, question.Offset);
+        Logger.Debug("What is in {0}, {1} bytes from {2}? {3} asks", connection.Relative(info->NormalizedPath), question.Length, question.Offset, AskerOf(info));
 
         _ = Task.Run(() => identity?.FileId is not null
             ? connection.SendFileAsync(question, identity, fileSize)
@@ -225,6 +236,7 @@ internal sealed class DriveConnection : IDisposable
     {
         try
         {
+            await _isReady.Task.ConfigureAwait(false);
             bool may = await mayAsync().ConfigureAwait(false);
             Logger.Debug("It may: {0}", may);
             answer(may ? NTSTATUS.STATUS_SUCCESS : NTSTATUS.STATUS_CLOUD_FILE_ACCESS_DENIED);
@@ -249,6 +261,7 @@ internal sealed class DriveConnection : IDisposable
 
         try
         {
+            await _isReady.Task.WaitAsync(stop.Token).ConfigureAwait(false);
             _room.Require(end - question.Offset);
 
             AlignedPieces pieces = new(question.Offset, (position, piece) =>
@@ -327,8 +340,12 @@ internal sealed class DriveConnection : IDisposable
             {
                 // The libraries' own folders are made when the list of libraries is known, not when the drive is opened.
                 question.CompleteFolder();
+                return;
             }
-            else if (folder is null || !await _contents.ListAsync(folder, path, question, stop.Token).ConfigureAwait(false))
+
+            await _isReady.Task.WaitAsync(stop.Token).ConfigureAwait(false);
+
+            if (folder is null || !await _contents.ListAsync(folder, path, question, stop.Token).ConfigureAwait(false))
             {
                 // Deleted on the server since it was shown here. The next update takes it away.
                 question.LeaveFolder(NTSTATUS.STATUS_SUCCESS);
@@ -400,6 +417,13 @@ internal sealed class DriveConnection : IDisposable
         ReadOnlySpan<byte> bytes = new(info->FileIdentity, (int)Math.Min(info->FileIdentityLength, int.MaxValue));
         return PlaceholderIdentity.TryRead(bytes, out PlaceholderIdentity? identity) ? identity : null;
     }
+
+    /// <summary>
+    /// The name of the program that wants something. A backup or photo program that reads everything downloads everything, and
+    /// the log is where that shows.
+    /// </summary>
+    private static unsafe string AskerOf(CF_CALLBACK_INFO* info) =>
+        info->ProcessInfo is null ? "Something" : Path.GetFileName(info->ProcessInfo->ImagePath.ToString()) is { Length: > 0 } name ? name : "Something";
 
     private static unsafe bool IsOwn(CF_CALLBACK_INFO* info) => info->ProcessInfo is not null && info->ProcessInfo->ProcessId == Environment.ProcessId;
 

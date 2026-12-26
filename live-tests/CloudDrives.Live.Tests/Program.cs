@@ -29,4 +29,4 @@ await using TestServer person = await administrator.AddPersonAsync("windows");
 await using HostControl host = new(person);
 await host.StartAsync();
 
-return await Harness.RunAsync(DiskProgram.Choose([.. new DriveScenarios(administrator, person, host).All, .. new EditingScenarios(person, host).All, .. new SafetyScenarios(administrator, person, host).All, .. new LockScenarios(administrator, person, host).All, .. new ExplorerScenarios(person, host).All, .. new FolderScenarios(administrator, person, host).All]));
+return await Harness.RunAsync(DiskProgram.Choose([.. new DriveScenarios(administrator, person, host).All, .. new EditingScenarios(person, host).All, .. new SafetyScenarios(administrator, person, host).All, .. new LockScenarios(administrator, person, host).All, .. new ExplorerScenarios(person, host).All, .. new FolderScenarios(administrator, person, host).All, .. new FaultScenarios(person, host).All]));

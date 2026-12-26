@@ -18,7 +18,7 @@ internal sealed class ChangeWatcher : IDisposable
     private static readonly TimeSpan Longest = TimeSpan.FromSeconds(10);
 
     private readonly string _folder;
-    private readonly Action<string?, bool> _noticed;
+    private readonly Func<string?, bool, bool> _noticed;
     private readonly FileSystemWatcher _watcher;
     private readonly Timer _timer;
     private readonly Lock _lock = new();
@@ -27,10 +27,10 @@ internal sealed class ChangeWatcher : IDisposable
     /// <param name="folder">The folder.</param>
     /// <param name="noticed">
     /// Told at once about each change, with the path of what changed relative to the folder, or null when it could be
-    /// anywhere, and whether it is gone from there.
+    /// anywhere, and whether it is gone from there. Answers whether it matters.
     /// </param>
     /// <param name="settled">Called once things are quiet after changes.</param>
-    public ChangeWatcher(string folder, Action<string?, bool> noticed, Action settled)
+    public ChangeWatcher(string folder, Func<string?, bool, bool> noticed, Action settled)
     {
         (_folder, _noticed) = (folder, noticed);
         _timer = new Timer(_ =>
@@ -92,7 +92,10 @@ internal sealed class ChangeWatcher : IDisposable
 
     private void Notice(string? fullPath, bool isGone = false)
     {
-        _noticed(fullPath is null ? null : InDrive(fullPath), isGone);
+        if (!_noticed(fullPath is null ? null : InDrive(fullPath), isGone))
+        {
+            return;
+        }
 
         lock (_lock)
         {

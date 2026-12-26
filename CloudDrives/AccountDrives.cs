@@ -153,10 +153,13 @@ public sealed class AccountDrives : IAsyncDisposable
     private volatile bool _isPauseApplied;
 
     private Task _work = Task.CompletedTask;
-    private DateTime _nextList = DateTime.MinValue;
+    private long _nextList;
 
     /// <summary>How reaching the server went, whatever the libraries are doing.</summary>
     private volatile DrivesStatus _serverStatus;
+
+    /// <summary>Whether the last attempt to reach the server failed because the connection was not secure.</summary>
+    private volatile bool _isNotSecure;
 
     /// <param name="http">The connection to the server. Not disposed of here.</param>
     /// <param name="account">The signed-in account.</param>
@@ -192,6 +195,9 @@ public sealed class AccountDrives : IAsyncDisposable
         _ => _serverStatus,
     };
 
+    /// <summary>Whether the server cannot be used because its certificate is not valid, or this computer's clock is wrong.</summary>
+    public bool IsNotSecure => _isNotSecure && _serverStatus == DrivesStatus.Offline;
+
     private bool IsPaused => DateTime.UtcNow.Ticks < Volatile.Read(ref _pausedUntil);
 
     /// <summary>The libraries in drives, and the synced folders, that there is something to say about. The rest are the same on both sides.</summary>
@@ -219,7 +225,7 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>Checks everything now, for when the person changed what is turned on, or asked for it.</summary>
     public void Refresh()
     {
-        _nextList = DateTime.MinValue;
+        _nextList = 0;
         _newLibraryRetry.Reset();
         TryAgainNow();
     }
@@ -434,7 +440,7 @@ public sealed class AccountDrives : IAsyncDisposable
         {
             Prune();
             await MountKnownAsync().ConfigureAwait(false);
-            await _folders.SetAsync(_options.Folders(), _ => null, LastRoundLimit).ConfigureAwait(false);
+            await OpenFoldersAsync().ConfigureAwait(false);
 
             while (true)
             {
@@ -445,6 +451,27 @@ public sealed class AccountDrives : IAsyncDisposable
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
             // The app is closing or the account is being signed out.
+        }
+        catch (Exception e)
+        {
+            // Whoever closes the account waits for this, and has to go on with taking its drives away.
+            Logger.Error(e, "Looking after an account ended");
+        }
+    }
+
+    /// <summary>Looks after the synced folders of the last run, so that locked files in them stay protected without the server.</summary>
+    private async Task OpenFoldersAsync()
+    {
+        try
+        {
+            await _folders.SetAsync(_options.Folders(), _ => null, LastRoundLimit).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // It is tried again with the first answer from the server. If what is remembered is damaged, the app has to know
+            // now, because the server may not answer for days.
+            Logger.Warn(e, "The synced folders could not be opened");
+            Changed?.Invoke();
         }
     }
 
@@ -496,7 +523,7 @@ public sealed class AccountDrives : IAsyncDisposable
             Logger.Warn("Windows no longer shows a drive, so it is made anew");
             await drive.DisposeAsync().ConfigureAwait(false);
             _mounted.TryRemove(key, out _);
-            _nextList = DateTime.MinValue;
+            _nextList = 0;
         }
     }
 
@@ -512,12 +539,12 @@ public sealed class AccountDrives : IAsyncDisposable
 
             if (_obstacles.Values.Any(IsOutOfTheWay))
             {
-                _nextList = DateTime.MinValue;
+                _nextList = 0;
             }
 
-            if (DateTime.UtcNow >= _nextList)
+            if (Environment.TickCount64 >= _nextList)
             {
-                _nextList = DateTime.UtcNow + ListEvery;
+                _nextList = Environment.TickCount64 + (long)ListEvery.TotalMilliseconds;
                 await ArrangeAsync().ConfigureAwait(false);
             }
 
@@ -545,7 +572,8 @@ public sealed class AccountDrives : IAsyncDisposable
         catch (SeafileException e)
         {
             Logger.Info("The drives could not be brought up to date: {0} {1}", e.Error, e.Message);
-            _nextList = DateTime.MinValue;
+            _nextList = 0;
+            _isNotSecure = e.Error == SeafileError.NotSecure;
             SetStatus(e.Error == SeafileError.SignInRejected ? DrivesStatus.SignedOut : DrivesStatus.Offline);
             return _retry.Fail();
         }
@@ -645,14 +673,14 @@ public sealed class AccountDrives : IAsyncDisposable
             }
             catch (DriveObstacleException e)
             {
-                Logger.Warn(e.Message);
+                Logger.Warn(e.InnerException, e.Message);
                 _obstacles[drive.Key] = e.Obstacle;
                 Changed?.Invoke();
             }
             catch (Exception e) when (PlaceholderFolder.IsExpected(e))
             {
                 Logger.Warn(e, "A drive could not be brought up to date");
-                _nextList = DateTime.MinValue;
+                _nextList = 0;
             }
         }
 
@@ -786,7 +814,7 @@ public sealed class AccountDrives : IAsyncDisposable
         if (ids.Any(id => !heads.ContainsKey(id) && !_gone.IsSuspected(id)))
         {
             // A library was deleted. The next check finds out which.
-            _nextList = DateTime.MinValue;
+            _nextList = 0;
         }
 
         await _rules.UpdateAsync([.. heads.Keys.Where(ids.Contains).Select(_connections.For)], _stop.Token).ConfigureAwait(false);
@@ -836,7 +864,14 @@ public sealed class AccountDrives : IAsyncDisposable
     {
         try
         {
-            return obstacle.IsDiskMissing ? Directory.Exists(Path.GetPathRoot(obstacle.Folder)) : DrivePlace.IsFree(obstacle.Folder);
+            return obstacle.Kind switch
+            {
+                DriveObstacleKind.DiskMissing => Directory.Exists(Path.GetPathRoot(obstacle.Folder)),
+                DriveObstacleKind.InTheWay => DrivePlace.IsFree(obstacle.Folder),
+
+                // Only another attempt shows, and that comes with the next list of the libraries.
+                _ => false,
+            };
         }
         catch (Exception e) when (PlaceholderFolder.IsExpected(e))
         {
@@ -854,7 +889,7 @@ public sealed class AccountDrives : IAsyncDisposable
 
         if (isUndecided)
         {
-            _nextList = DateTime.UtcNow + _options.BelieveGoneAfter;
+            _nextList = Environment.TickCount64 + (long)_options.BelieveGoneAfter.TotalMilliseconds;
         }
 
         bool isEverything = shown.Length > 0 && shown.All(library => gone.Contains(library.LibraryId));
@@ -974,7 +1009,7 @@ public sealed class AccountDrives : IAsyncDisposable
         if (isRoundOver && place.State.Trouble == LibraryTrouble.NotAllowed)
         {
             // The account may have lost the right to change it, which the list of libraries tells.
-            _nextList = DateTime.MinValue;
+            _nextList = 0;
             Wake();
         }
         else if (isRoundOver && place.IsUrgent)

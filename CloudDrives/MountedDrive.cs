@@ -44,12 +44,16 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         _moved = new MovedItems(new MovedPlaces(folder));
         _libraries = new LibrarySet(options, folder, services, _keptFiles.Download, _moved);
         _libraries.Changed += OnLibraryChanged;
-        _watcher = new ChangeWatcher(folder, OnNoticed, () => ChangesSettled?.Invoke());
-        _watcher.Start();
-        _libraries.OpenKnown();
+        _watcher = new ChangeWatcher(
+            folder,
+            (path, isGone) =>
+            {
+                OnNoticed(path, isGone);
+                return true;
+            },
+            () => ChangesSettled?.Invoke());
         _connection = DriveConnection.Open(folder, this);
         _connection.Failed += e => Failed?.Invoke(e);
-        _keptFiles.Start();
     }
 
     /// <summary>Raised when the server could not supply something.</summary>
@@ -80,7 +84,16 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
     public static async Task<MountedDrive> MountAsync(DriveOptions options, LibraryServices services, CancellationToken cancellation)
     {
         string id = SyncRoots.IdFor(options.AccountId, options.Key);
-        RegisteredRoot? registered = SyncRoots.GetAll().FirstOrDefault(root => root.Id == id);
+        RegisteredRoot? registered = SyncRoots.Find(id);
+        string? last = registered?.Folder ?? services.State.GetDriveFolder(options.Key);
+
+        string? identity = services.State.GetDriveFolderIdentity(options.Key);
+
+        if (last is not null && LostFolder.BringBack(last, identity))
+        {
+            // Windows does not list a drive while its folder is missing, although it still has it.
+            registered = SyncRoots.Find(id);
+        }
 
         if (registered is not null && Directory.Exists(registered.Folder))
         {
@@ -94,17 +107,47 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
             // Either new, or something took it away without this app. What was not downloaded is gone then. What is left in
             // its folder is compared with the server from the start, because starting from what was remembered would take
             // everything missing for something that was deleted.
-            string folder = DrivePlace.FolderFor(options, registered?.Folder ?? services.State.GetDriveFolder(options.Key), services.State);
+            string folder = DrivePlace.FolderFor(options, last, services.State);
             services.State.RemoveMirrors(options.Key);
             Directory.CreateDirectory(folder);
             registered = new RegisteredRoot(id, folder, options.Label);
-            await SyncRoots.RegisterAsync(registered, options.Icon, cancellation).ConfigureAwait(false);
+
+            try
+            {
+                await SyncRoots.RegisterAsync(registered, options.Icon, cancellation).ConfigureAwait(false);
+            }
+            catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+            {
+                throw new DriveObstacleException(new DriveObstacle(folder, DriveObstacleKind.Refused), e);
+            }
         }
 
-        services.State.SaveDriveFolder(options.Key, registered.Folder);
+        // Its number is only asked for once it is connected. Until then the last one stays, in case it does not get that far.
+        services.State.SaveDriveFolder(options.Key, registered.Folder, registered.Folder == last ? identity : null);
+        MountedDrive drive = new(options, registered.Folder, services);
 
-        FolderProtection.RefuseNewItems(registered.Folder, foldersToo: !options.TakesNewLibraries);
-        return new MountedDrive(options, registered.Folder, services);
+        try
+        {
+            drive.Start();
+            services.State.SaveDriveFolder(options.Key, registered.Folder, LostFolder.IdentityOf(registered.Folder));
+            return drive;
+        }
+        catch
+        {
+            // Or the next attempt would find it connected already.
+            await drive.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>Opens the libraries that were shown last, and answers what Windows asked meanwhile.</summary>
+    private void Start()
+    {
+        FolderProtection.RefuseNewItems(Folder, foldersToo: !_options.TakesNewLibraries);
+        _watcher.Start();
+        _libraries.OpenKnown();
+        _connection.StartAnswering();
+        _keptFiles.Start();
     }
 
     /// <summary>Stops the drive working until the next start. Its files stay where they are.</summary>

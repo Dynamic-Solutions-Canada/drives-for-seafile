@@ -24,6 +24,9 @@ internal static class DriveHost
     /// <summary>The icon of that entry.</summary>
     public const string MenuIcon = @"C:\Windows\System32\imageres.dll,-33";
 
+    /// <summary>The icon of the drives.</summary>
+    public const string DriveIcon = @"%SystemRoot%\system32\imageres.dll,-1043";
+
     /// <summary>What the test's package manifest calls that entry, and the maker of pictures.</summary>
     public static readonly Guid MenuId = new("D26A81F5-0C4E-4973-BE58-39F7A1C0D4E6");
     public static readonly Guid ThumbnailsId = new("7C2B95D8-31E6-4FA0-8D47-B0A9E5C6F214");
@@ -54,7 +57,7 @@ internal static class DriveHost
 
             if (File.Exists(TestFolder.Pairs))
             {
-                _pairs = [.. (await File.ReadAllLinesAsync(TestFolder.Pairs)).Select(line => line.Split('|')).Select(parts => new FolderPair(parts[0], parts[1], parts[2], parts[3], parts[4]))];
+                _pairs = [.. (await File.ReadAllLinesAsync(TestFolder.Pairs)).Select(line => line.Split('|')).Select(parts => new FolderPair(parts[0], parts[1], parts[2], parts[3], parts[4]) { UsualFolder = parts[5].Length > 0 ? parts[5] : null })];
             }
 
             using NetworkSwitch network = new();
@@ -68,7 +71,7 @@ internal static class DriveHost
             {
                 AccountId = "test",
                 ParentFolder = signIn[3],
-                Icon = @"%SystemRoot%\system32\imageres.dll,-1043",
+                Icon = DriveIcon,
                 Device = device,
                 AccountName = (await account.GetAccountAsync()).Id,
                 LabelOf = drive => DriveLabels.For(drive, "Shared with me", "Shared with all"),
@@ -157,7 +160,7 @@ internal static class DriveHost
                     string[] pair = command[1].Split('|');
                     ChosenFolder folder = Look(pair[1], drives);
                     string identity = folder.Identity.Length > 0 ? folder.Identity : new WindowsDisk().IdentityOf(folder.Folder)!;
-                    await SetPairsAsync([.. _pairs, new FolderPair(pair[0], folder.Folder, identity, pair[2], pair[3])], drives);
+                    await SetPairsAsync([.. _pairs, new FolderPair(pair[0], folder.Folder, identity, pair[2], pair[3]) { UsualFolder = folder.UsualFolder }], drives);
                     answer = folder.Problem.ToString();
                     break;
                 case "unpair":
@@ -239,14 +242,14 @@ internal static class DriveHost
     private static async Task SetPairsAsync(IReadOnlyList<FolderPair> pairs, AccountDrives drives)
     {
         _pairs = pairs;
-        await File.WriteAllLinesAsync(TestFolder.Pairs, pairs.Select(pair => string.Join('|', pair.Id, pair.Folder, pair.Identity, pair.LibraryId, pair.CloudPath)));
+        await File.WriteAllLinesAsync(TestFolder.Pairs, pairs.Select(pair => string.Join('|', pair.Id, pair.Folder, pair.Identity, pair.LibraryId, pair.CloudPath, pair.UsualFolder)));
         drives.Refresh();
     }
 
     /// <summary>What the app would show about a library, in one line. "fine" when that is nothing.</summary>
     private static string Describe(LibraryState? library) => library is null
         ? "fine"
-        : $"syncing={library.IsSyncing} waiting={library.Waiting} held={library.HoldsDeletions} trouble={library.Trouble}{(library.HoldsRemovals ? " removals=True" : string.Empty)}";
+        : $"syncing={library.IsSyncing} waiting={library.Waiting} held={library.HoldsDeletions} trouble={library.Trouble}{(library.HoldsRemovals ? " removals=True" : string.Empty)}{(library.IsReadOnly ? " read-only=True" : string.Empty)}";
 
     private static void StartLog()
     {
