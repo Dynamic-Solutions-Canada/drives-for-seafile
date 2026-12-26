@@ -186,6 +186,13 @@ internal sealed class Computer : IDisposable
         Sync.NoticeDeletion(path.LastIndexOf('/') is >= 0 and int slash ? path[..slash] : string.Empty);
     }
 
+    /// <summary>One round, looking everywhere for changes, by someone who agrees to nothing.</summary>
+    public async Task<SyncResult> SyncOnceAsync()
+    {
+        Sync.Notice(null);
+        return _folderSync is null ? await Sync.RunAsync() : await _folderSync.RunAsync();
+    }
+
     /// <summary>
     /// One round, looking everywhere for changes. In an ordinary folder it is followed by those that put in place what
     /// arrives meanwhile. The person there is always asked before a folder is emptied, and agrees at once.
@@ -203,7 +210,7 @@ internal sealed class Computer : IDisposable
         SyncResult result = await _folderSync.RunAsync();
         int coming = int.MaxValue;
 
-        while ((result.Coming > 0 && result.Coming < coming) || AgreesTo(result))
+        while ((result.Coming > 0 && result.Coming < coming) || AgreesTo(result, always: false))
         {
             // What someone agreed to can bring files of its own.
             coming = result.Coming > 0 ? result.Coming : int.MaxValue;
@@ -217,15 +224,17 @@ internal sealed class Computer : IDisposable
     }
 
     /// <summary>Agrees to emptying a folder, when there were few enough files that nobody would be asked about them otherwise.</summary>
-    private bool AgreesTo(SyncResult result)
+    /// <param name="result">How the round ended.</param>
+    /// <param name="always">Also when something new came in meanwhile, because the question stays until it is answered.</param>
+    private bool AgreesTo(SyncResult result, bool always)
     {
-        if (result.HeldDeletions is > 0 and <= LibrarySync.MostDeletions && Folder.Files.Count == 0)
+        if (result.HeldDeletions is > 0 and <= LibrarySync.MostDeletions && (always || Folder.Files.Count == 0))
         {
             Sync.AllowDeletions();
             return true;
         }
 
-        if (result.HeldRemovals is > 0 and <= LibrarySync.MostDeletions && Server.Contents.Values.All(contents => contents is null))
+        if (result.HeldRemovals is > 0 and <= LibrarySync.MostDeletions && (always || Server.Contents.Values.All(contents => contents is null)))
         {
             Sync.AllowRemovals();
             return true;
@@ -246,6 +255,11 @@ internal sealed class Computer : IDisposable
             story.Add($"sync: {result}");
             Describe(story);
             Harness.Check(++rounds < 10, $"to be done after ten rounds, not {result}");
+
+            if (HasOrdinaryFolder)
+            {
+                AgreesTo(result, always: true);
+            }
         }
         while (!result.IsComplete);
     }

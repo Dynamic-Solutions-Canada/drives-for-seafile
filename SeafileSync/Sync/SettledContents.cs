@@ -44,10 +44,10 @@ public sealed class SettledContents(TimeProvider clock)
         }
 
         string hash = Convert.ToHexString(SHA256.HashData(contents));
-        DateTimeOffset now = clock.GetUtcNow();
+        long now = clock.GetTimestamp();
         Look look = _looks.AddOrUpdate(path, new Look(hash, now), (_, last) => last.Hash == hash ? last : new Look(hash, now));
 
-        if (now - look.Since < LongEnough)
+        if (clock.GetElapsedTime(look.Since, now) < LongEnough)
         {
             return null;
         }
@@ -59,6 +59,6 @@ public sealed class SettledContents(TimeProvider clock)
     /// <summary>Forgets what a file held, for when it is gone.</summary>
     public void Forget(string path) => _looks.TryRemove(path, out _);
 
-    /// <summary>What a file held when it was first seen that way.</summary>
-    private sealed record Look(string Hash, DateTimeOffset Since);
+    /// <summary>What a file held, and when it was first seen that way, as a timestamp of the clock.</summary>
+    private sealed record Look(string Hash, long Since);
 }

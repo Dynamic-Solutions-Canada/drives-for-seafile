@@ -43,6 +43,17 @@ public sealed class IgnoreRules
         return patterns.Length == 0 ? None : new IgnoreRules(patterns, folder);
     }
 
+    /// <summary>Leaves out what either of two lists says.</summary>
+    public IgnoreRules With(IgnoreRules other)
+    {
+        Regex[] added = [.. other._patterns.Where(theirs => !Array.Exists(_patterns, ours => ours.ToString() == theirs.ToString()))];
+        return _patterns.Length == 0 ? other : added.Length == 0 ? this : new IgnoreRules([.. _patterns, .. added], _folder);
+    }
+
+    /// <summary>Whether another list leaves out the same.</summary>
+    public bool IsSameAs(IgnoreRules other) =>
+        _patterns.Select(pattern => pattern.ToString()).ToHashSet().SetEquals(other._patterns.Select(pattern => pattern.ToString()));
+
     /// <summary>Whether to leave something out, together with everything in it.</summary>
     /// <param name="path">Where it is, relative to the folder and with forward slashes.</param>
     /// <param name="isFolder">Whether it is a folder.</param>

@@ -44,6 +44,12 @@ internal sealed class LocalScan
     private readonly IgnoreRules _ignored;
     private readonly HashSet<string> _leftOut = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly List<string> _unreadable = [];
+    private readonly List<SyncedItem> _away = [];
+
+    /// <summary>What <see cref="FindAt"/> looks up. Null until it is asked, and again once something got another path.</summary>
+    private Dictionary<string, LocalNode>? _byPath;
+
     /// <summary>What <see cref="HasOwnAt"/> looks up. Made when it is first asked.</summary>
     private HashSet<string>? _own;
 
@@ -61,8 +67,22 @@ internal sealed class LocalScan
     /// </summary>
     public int Uncertain { get; private set; }
 
+    /// <summary>The folders that could not be listed.</summary>
+    public IReadOnlyList<string> Unreadable => _unreadable;
+
     /// <summary>What is no longer anywhere on this computer. For a folder, only the folder itself is listed.</summary>
     public IReadOnlyList<SyncedItem> Missing => _missing;
+
+    /// <summary>
+    /// The folders in which something is not as both sides last agreed, or may not be. Looking only there again finds all of
+    /// it, so what has to wait does not have thousands of other folders looked through each time.
+    /// </summary>
+    public HashSet<string> FindUnsettledFolders() =>
+    [
+        .. _nodes.Where(node => node.IsNew || node.IsMoved || node.IsChanged).Select(node => node.Parent!.Path),
+        .. _away.Select(gone => PathOf(gone.Parent)).OfType<string>(),
+        .. _unreadable,
+    ];
 
     public bool HasChanges => _missing.Count > 0 || _nodes.Any(node => node.IsNew || node.IsMoved || node.IsChanged);
 
@@ -120,7 +140,21 @@ internal sealed class LocalScan
         PathOf(gone.Parent) is { } folder ? LibraryTree.Join(folder, gone.Name) : _synced.PathOf(gone.Key) ?? gone.Name;
 
     /// <summary>What was seen in a place, ignoring capital letters, or null.</summary>
-    public LocalNode? FindAt(string path) => _nodes.Find(node => node.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+    public LocalNode? FindAt(string path)
+    {
+        if (_byPath is null)
+        {
+            _byPath = new(_nodes.Count, StringComparer.OrdinalIgnoreCase);
+
+            foreach (LocalNode node in _nodes)
+            {
+                // Where Windows tells capital letters apart, two things can have the same place.
+                _byPath.TryAdd(node.Path, node);
+            }
+        }
+
+        return _byPath.GetValueOrDefault(path);
+    }
 
     /// <summary>
     /// Whether something was in a place when it was looked at that the server does not know there. Quick, for asking about
@@ -143,7 +177,15 @@ internal sealed class LocalScan
             node.Parent = NodeFor(after.Parent);
             node.Item = node.Item with { Name = after.Name };
             node.Synced = after;
+            _byPath = null;
         }
+    }
+
+    /// <summary>Notes that something the server does not know got another name after the scan.</summary>
+    public void Renamed(LocalNode node, string name)
+    {
+        node.Item = node.Item with { Name = name };
+        _byPath = null;
     }
 
     /// <summary>A known folder, also when it was not looked at and so is still where it was.</summary>
@@ -166,16 +208,18 @@ internal sealed class LocalScan
         LocalNode top = new(null, new LocalItem(string.Empty, LocalKind.Folder));
         _byKey.Add(SyncedTree.Top, top);
         Queue<LocalNode> unread = new([top]);
-        List<(LocalNode Folder, IReadOnlyList<SyncedItem> Known, List<LocalNode> Unknown)> read = [];
+        List<FolderRead> read = [];
 
         while (unread.TryDequeue(out LocalNode? folder))
         {
             IReadOnlyList<SyncedItem> known = folder.Key is { } key ? _synced.ChildrenOf(key) : [];
             List<LocalNode> unknown = [];
+            List<LocalNode> passedOver = [];
 
             if (!TryRead(local, folder, known, out IReadOnlyList<LocalItem> items))
             {
                 Uncertain++;
+                _unreadable.Add(folder.Path);
                 continue;
             }
 
@@ -189,12 +233,13 @@ internal sealed class LocalScan
                 }
                 else if (item.Kind == LocalKind.File ? !LocalNames.IsToBeSent(item.Name) : !LocalNames.IsUsable(item.Name))
                 {
+                    passedOver.Add(node);
                     continue;
                 }
                 else if (item.Key is null && item.Kind != LocalKind.Link && _ignored.Matches(node.Path, node.IsFolder))
                 {
                     // Something that was synced before carries a key, and goes on being synced.
-                    _leftOut.Add(node.Path);
+                    passedOver.Add(node);
                     continue;
                 }
                 else
@@ -211,43 +256,69 @@ internal sealed class LocalScan
                 }
             }
 
-            read.Add((folder, known, unknown));
+            read.Add(new FolderRead(known, unknown, passedOver));
         }
 
-        List<SyncedItem> away = [];
-
-        foreach ((LocalNode _, IReadOnlyList<SyncedItem> known, List<LocalNode> unknown) in read)
-        {
-            foreach (SyncedItem gone in known.Where(child => !_byKey.ContainsKey(child.Key)))
-            {
-                // Many programs save by writing a new file and giving it the old one's name. A link in the place of
-                // something is left alone, together with what it replaced.
-                LocalNode? replacement = unknown.Find(node =>
-                    node.Item.Name == gone.Name
-                    && node.Synced is null
-                    && (node.Item.Kind == LocalKind.Link || (node.Item.Kind == LocalKind.File && !gone.IsFolder)));
-
-                if (replacement is not null)
-                {
-                    replacement.Synced = gone;
-                    _byKey.Add(gone.Key, replacement);
-                }
-                else
-                {
-                    _missingKeys.Add(gone.Key);
-                    away.Add(gone);
-                }
-            }
-        }
+        read.ForEach(Compare);
 
         if (Uncertain == 0)
         {
-            _missing.AddRange(away);
+            _missing.AddRange(_away);
         }
         else
         {
-            Uncertain += away.Count;
+            Uncertain += _away.Count;
         }
+    }
+
+    /// <summary>What was found in one folder.</summary>
+    /// <param name="Known">What is known to be in it.</param>
+    /// <param name="Unknown">What is in it that no key says anything about.</param>
+    /// <param name="PassedOver">What is in it that is not to be sent, because of its name or the library's rules.</param>
+    private sealed record FolderRead(IReadOnlyList<SyncedItem> Known, List<LocalNode> Unknown, List<LocalNode> PassedOver);
+
+    /// <summary>Finds out what took the place of what is gone from a folder, once every folder was looked at.</summary>
+    private void Compare(FolderRead folder)
+    {
+        foreach (SyncedItem gone in folder.Known.Where(child => !_byKey.ContainsKey(child.Key)))
+        {
+            if (FindReplacement(folder, gone) is { } replacement)
+            {
+                replacement.Synced = gone;
+                _byKey.Add(gone.Key, replacement);
+            }
+            else
+            {
+                _missingKeys.Add(gone.Key);
+                _away.Add(gone);
+            }
+        }
+
+        _leftOut.UnionWith(folder.PassedOver.Where(node => node.Synced is null).Select(node => node.Path));
+    }
+
+    /// <summary>
+    /// Many programs save by writing a new file and giving it the old one's name. A link in the place of something is left
+    /// alone, together with what it replaced.
+    /// </summary>
+    private LocalNode? FindReplacement(FolderRead folder, SyncedItem gone)
+    {
+        if (folder.Unknown.Find(node => IsInPlace(node) && (node.Item.Kind == LocalKind.Link || (node.Item.Kind == LocalKind.File && !gone.IsFolder))) is { } replacement)
+        {
+            return replacement;
+        }
+
+        // What the server has already goes on being synced, whatever its name. Passing over a new version of it would have it
+        // deleted there.
+        if (gone.IsFolder || folder.PassedOver.Find(node => IsInPlace(node) && node.Item.Kind == LocalKind.File) is not { } saved)
+        {
+            return null;
+        }
+
+        _nodes.Add(saved);
+        return saved;
+
+        bool IsInPlace(LocalNode node) => node.Item.Name == gone.Name && node.Synced is null;
     }
 
     /// <summary>

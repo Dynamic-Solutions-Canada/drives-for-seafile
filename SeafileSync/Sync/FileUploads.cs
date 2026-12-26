@@ -25,6 +25,11 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
     private const int MostFiles = 200;
     private const long MostBytes = 256L * 1024 * 1024;
 
+    // Files that the server has already only have to be read. There can be tens of thousands of them when a folder is joined
+    // with one that has the same files, and each round looks through the folder again.
+    private const int MostKnownFiles = 5000;
+    private const long MostKnownBytes = 4L * 1024 * 1024 * 1024;
+
     /// <summary>
     /// How many files to send side by side. For small files most of the time goes into waiting for answers, so one after
     /// another would take hours for the tens of thousands of files that a person's documents can be.
@@ -56,29 +61,33 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
     /// <summary>Sends files, up to as much as one round may save.</summary>
     /// <param name="files">The files with contents that the server may not have.</param>
     /// <param name="rootId">The library's top folder in the state the server is in.</param>
+    /// <param name="wasPutBack">
+    /// Whether the server has an earlier state than before. A file that once came from it can then be newer than what it has.
+    /// </param>
     /// <param name="cancellation">Stops sending. What was sent is not sent again the next time.</param>
     /// <exception cref="SeafileException">The server cannot be reached or refuses. Files that merely have to wait do not cause it.</exception>
-    public async Task<UploadedFiles> SendAsync(IReadOnlyList<LocalNode> files, string rootId, CancellationToken cancellation)
+    public async Task<UploadedFiles> SendAsync(IReadOnlyList<LocalNode> files, string rootId, bool wasPutBack, CancellationToken cancellation)
     {
         _reasons = new(StringComparer.OrdinalIgnoreCase);
-        Batch batch = new();
+        Batch batch = new(wasPutBack);
         bool hasSpace = await HasSpaceAsync(files, cancellation).ConfigureAwait(false);
         bool hasMore = false;
         List<Task<Outcome>> running = [];
 
         try
         {
-            foreach (LocalNode file in files)
+            foreach ((int index, LocalNode file) in files.Index())
             {
                 await NoteDownToAsync(running, file.Item.Size > SmallFile ? 0 : SideBySide - 1, batch).ConfigureAwait(false);
 
-                if (batch.Sent.Count + running.Count >= MostFiles || batch.Bytes >= MostBytes)
+                if (batch.NewFiles + running.Count >= MostFiles || batch.NewBytes >= MostBytes || batch.Sent.Count >= MostKnownFiles || batch.KnownBytes >= MostKnownBytes)
                 {
                     hasMore = true;
                     break;
                 }
 
-                running.Add(TrySendAsync(file, rootId, hasSpace, cancellation));
+                // Space was asked for as many files as one round usually has.
+                running.Add(TrySendAsync(file, rootId, hasSpace && index < MostFiles, cancellation));
             }
 
             await NoteDownToAsync(running, 0, batch).ConfigureAwait(false);
@@ -257,7 +266,8 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
     }
 
     /// <summary>Gathers how the files of one round ended.</summary>
-    private sealed class Batch
+    /// <param name="wasPutBack">Whether what came from the server before is not merely an old version of what it has.</param>
+    private sealed class Batch(bool wasPutBack)
     {
         public Dictionary<string, SentFile> Sent { get; } = [];
 
@@ -265,7 +275,13 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
 
         public List<LocalNode> Gone { get; } = [];
 
-        public long Bytes { get; private set; }
+        /// <summary>How many files, and how much of them in bytes, the server did not have.</summary>
+        public int NewFiles { get; private set; }
+
+        public long NewBytes { get; private set; }
+
+        /// <summary>How much of the files was only read, because the server has them already, in bytes.</summary>
+        public long KnownBytes { get; private set; }
 
         public bool NoSpace { get; private set; }
 
@@ -283,10 +299,18 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
                 return;
             }
 
-            Sent[outcome.Node.Path] = file with { Key = outcome.Node.Key };
-            Bytes += file.Stamp is null ? 0 : file.Size;
+            Sent[outcome.Node.Path] = file with { Key = outcome.Node.Key, WasForgotten = file.WasForgotten || wasPutBack };
 
-            if (outcome.Record is { } record && file.Id != ObjectId.Empty)
+            if (outcome.Record is not { } record)
+            {
+                KnownBytes += file.Stamp is null ? 0 : file.Size;
+                return;
+            }
+
+            NewFiles++;
+            NewBytes += file.Size;
+
+            if (file.Id != ObjectId.Empty)
             {
                 Records[file.Id] = record;
             }

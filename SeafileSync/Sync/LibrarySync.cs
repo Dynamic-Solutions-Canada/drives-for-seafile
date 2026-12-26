@@ -96,6 +96,9 @@ public sealed class LibrarySync : IDisposable
     /// <summary>Where the round that is going on looks. Empty when none is, and null when it looks at every folder.</summary>
     private HashSet<string>? _underWay = [];
 
+    /// <summary>Where the last look found something that is not settled. Once a round ends, only this has to be looked at again.</summary>
+    private HashSet<string> _unsettled = [];
+
     /// <summary>What was last found out to be unsent. See <see cref="FindUnsentAsync"/>.</summary>
     private volatile IReadOnlyList<UnsentItem> _unsent = [];
 
@@ -114,16 +117,22 @@ public sealed class LibrarySync : IDisposable
     /// <summary>What the library says to leave out, as it was last read.</summary>
     private volatile IgnoreRules _ignored = IgnoreRules.None;
 
+    /// <summary>Whether it was read since the start. The first round looks everywhere in any case.</summary>
+    private bool _isListKnown;
+
     private volatile ChangeRules _rules = ChangeRules.None;
 
     /// <summary>What the last round went by, which includes what the server refused without having named a rule.</summary>
     private volatile ChangeRules? _applied;
 
-    /// <summary>What the server refused although its rules did not say so, and until when that is believed.</summary>
-    private readonly Dictionary<string, (bool IsLock, DateTimeOffset Until)> _refused = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// What the server refused although its rules did not say so, and when, as a timestamp of the clock. It is believed for
+    /// <see cref="BelieveRefusal"/>.
+    /// </summary>
+    private readonly Dictionary<string, (bool IsLock, long At)> _refused = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>When the first of <see cref="_refused"/> may be tried again, as ticks of the clock's time.</summary>
-    private long _nextRetry = long.MaxValue;
+    /// <summary>When the first of <see cref="_refused"/> was refused, as a timestamp of the clock. The largest number when none was.</summary>
+    private long _firstRefusal = long.MaxValue;
 
     /// <param name="client">The connection to the library.</param>
     /// <param name="state">Where what is shown is remembered. It has to have a <see cref="MirrorState"/> for the library.</param>
@@ -152,13 +161,13 @@ public sealed class LibrarySync : IDisposable
         _isUnfinished = _synced.RootId is SyncedTree.Incomplete;
         _tree = new LibraryTree(client, state);
         _uploads = new FileUploads(client, local, new KnownContents(client, _tree, _synced), _clock);
-        _deletions = new DeletionGuard(_clock);
+        _deletions = new DeletionGuard(_clock, _synced, ItemMark.DeletionHeld);
         _paired = paired;
         _place = new CloudPlace(_tree, paired?.CloudPath ?? string.Empty);
 
         if (paired is not null)
         {
-            _removals = new DeletionGuard(_clock);
+            _removals = new DeletionGuard(_clock, _synced, ItemMark.RemovalHeld);
             _ignoreFile = new IgnoreFile(client, _tree, local, paired.CloudPath);
         }
 
@@ -211,7 +220,7 @@ public sealed class LibrarySync : IDisposable
                 return _isUnfinished
                     || _noticed is not { Count: 0 }
                     || _clock.GetElapsedTime(_lookedAtAll) >= LookAtAllEvery
-                    || _clock.GetUtcNow().UtcTicks >= Volatile.Read(ref _nextRetry);
+                    || (Volatile.Read(ref _firstRefusal) is var first and not long.MaxValue && _clock.GetElapsedTime(first) >= BelieveRefusal);
             }
         }
     }
@@ -445,7 +454,11 @@ public sealed class LibrarySync : IDisposable
 
             if (_isUnfinished)
             {
-                PutBack(folders);
+                PutBack([.. folders ?? [], .. _unsettled]);
+            }
+            else
+            {
+                _synced.WasPutBack = false;
             }
 
             return result;
@@ -473,7 +486,9 @@ public sealed class LibrarySync : IDisposable
 
         try
         {
-            now = await CatchUpAsync(headId, folders, held, cancellation).ConfigureAwait(false);
+            // A state other than the last one is asked for afresh. Whoever names it asked before this round began, and an
+            // earlier round can have saved something since: following it would delete here what was just sent.
+            now = await CatchUpAsync(headId == _synced.LastState?.Id ? headId : null, folders, held, cancellation).ConfigureAwait(false);
         }
         finally
         {
@@ -484,7 +499,11 @@ public sealed class LibrarySync : IDisposable
 
         if (!held.LeavesAny(now.Scan) && !held.HasForgotten(now.Scan, _paired is not null))
         {
-            _deletions.Hold([]);
+            if (now.Scan.Uncertain == 0)
+            {
+                _deletions.Hold([]);
+            }
+
             return now.Result(received, waiting: now.Waiting) with { NotAllowed = NoteHeld(held, now.Scan) };
         }
 
@@ -494,7 +513,7 @@ public sealed class LibrarySync : IDisposable
         }
 
         LocalNode[] unsent = [.. now.Scan.Nodes.Where(node => node.Item.Kind == LocalKind.File && (node.IsNew || node.IsChanged) && !held.HoldsContents(node))];
-        UploadedFiles uploaded = await _uploads.SendAsync(unsent, now.FolderId, cancellation).ConfigureAwait(false);
+        UploadedFiles uploaded = await _uploads.SendAsync(unsent, now.FolderId, _synced.WasPutBack, cancellation).ConfigureAwait(false);
         (Dictionary<string, SentFile> sent, Dictionary<string, string> others) = await _uploads.CompareAsync(FindUnsendable(now.Scan, held), now.FolderId, cancellation).ConfigureAwait(false);
 
         foreach ((string path, SentFile file) in uploaded.Sent)
@@ -590,14 +609,12 @@ public sealed class LibrarySync : IDisposable
             return ChangeRules.ReadingOnly;
         }
 
-        DateTimeOffset now = _clock.GetUtcNow();
-
-        foreach (string path in _refused.Where(refused => refused.Value.Until <= now).Select(refused => refused.Key).ToArray())
+        foreach (string path in _refused.Where(refused => _clock.GetElapsedTime(refused.Value.At) >= BelieveRefusal).Select(refused => refused.Key).ToArray())
         {
             _refused.Remove(path);
         }
 
-        NoteNextRetry();
+        NoteFirstRefusal();
         return _refused.Aggregate(_rules, (rules, refused) => rules.With(refused.Key, refused.Value.IsLock));
     }
 
@@ -608,13 +625,13 @@ public sealed class LibrarySync : IDisposable
     private bool IsNewRefusal(SeafileException e)
     {
         bool isNew = e is { Error: SeafileError.FileLocked or SeafileError.FolderReadOnly, Item: { } item }
-            && _refused.TryAdd(ChangeRules.RelativeTo(_place.Path, item), (e.Error == SeafileError.FileLocked, _clock.GetUtcNow() + BelieveRefusal));
-        NoteNextRetry();
+            && _refused.TryAdd(ChangeRules.RelativeTo(_place.Path, item), (e.Error == SeafileError.FileLocked, _clock.GetTimestamp()));
+        NoteFirstRefusal();
         return isNew;
     }
 
-    private void NoteNextRetry() =>
-        Volatile.Write(ref _nextRetry, _refused.Count == 0 ? long.MaxValue : _refused.Values.Min(refused => refused.Until.UtcTicks));
+    private void NoteFirstRefusal() =>
+        Volatile.Write(ref _firstRefusal, _refused.Count == 0 ? long.MaxValue : _refused.Values.Min(refused => refused.At));
 
     /// <summary>Notes where something may not be sent, so that the next round looks there again.</summary>
     private int NoteHeld(HeldChanges held, LocalScan scan)
@@ -638,7 +655,20 @@ public sealed class LibrarySync : IDisposable
 
         if (_ignoreFile is not null)
         {
-            _ignored = await _ignoreFile.ReadAsync(present.RootId, cancellation).ConfigureAwait(false);
+            IgnoreRules ignored = await _ignoreFile.ReadAsync(present.RootId, cancellation).ConfigureAwait(false);
+
+            if (!ignored.IsSameAs(_ignored))
+            {
+                _ignored = ignored;
+
+                if (_isListKnown)
+                {
+                    // What was left out until now can be anywhere.
+                    Notice(null);
+                }
+            }
+
+            _isListKnown = true;
         }
 
         LocalScan scan = Scan(folders);
@@ -661,6 +691,7 @@ public sealed class LibrarySync : IDisposable
             scan = Scan(pulled.MovedFolders ? null : folders);
         }
 
+        _unsettled = scan.FindUnsettledFolders();
         int away = CountElsewhere(scan, held);
         return new CaughtUp(present, folderId, scan, pulled.Made, pulled.Waiting + scan.Uncertain + away) { Coming = pulled.Coming, HeldRemovals = pulled.HeldRemovals };
     }
@@ -731,6 +762,7 @@ public sealed class LibrarySync : IDisposable
 
             if (_author is not null && await ServerHistory.WentBackAsync(_client, last, present, cancellation).ConfigureAwait(false))
             {
+                _synced.WasPutBack = true;
                 _synced.ForgetAll();
             }
         }

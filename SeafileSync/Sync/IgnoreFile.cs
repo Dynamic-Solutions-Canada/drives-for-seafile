@@ -19,32 +19,38 @@ internal sealed class IgnoreFile(SyncClient client, LibraryTree tree, ILocalFold
 
     private IgnoreRules _known = IgnoreRules.None;
 
-    /// <summary>Finds out what to leave out in a state of the library.</summary>
+    /// <summary>
+    /// Finds out what to leave out in a state of the library. What the list on this computer says counts as well, also before
+    /// it was sent: what it leaves out would otherwise be sent together with it.
+    /// </summary>
     /// <param name="rootId">The library's top folder in that state.</param>
     /// <param name="cancellation">Stops any requests this needs.</param>
     public async Task<IgnoreRules> ReadAsync(string rootId, CancellationToken cancellation)
+    {
+        IgnoreRules there = await ReadThereAsync(rootId, cancellation).ConfigureAwait(false);
+        return cloudPath.Length == 0 ? there.With(await ReadHereAsync(cancellation).ConfigureAwait(false)) : there;
+    }
+
+    private async Task<IgnoreRules> ReadThereAsync(string rootId, CancellationToken cancellation)
     {
         FolderObject top = await tree.ReadAsync(rootId, cancellation).ConfigureAwait(false);
         FolderEntry? file = top.Entries.FirstOrDefault(entry => !entry.IsFolder && entry.Name.Equals(IgnoreRules.FileName, StringComparison.OrdinalIgnoreCase));
 
         if (file is null)
         {
-            _knownId = null;
-
-            // One that is only here so far counts already, or what it leaves out would be sent together with it.
-            return cloudPath.Length == 0 ? await ReadHereAsync(cancellation).ConfigureAwait(false) : IgnoreRules.None;
+            return IgnoreRules.None;
         }
 
         if (file.Id != _knownId)
         {
-            _known = await ReadThereAsync(file, cancellation).ConfigureAwait(false);
+            _known = await ReadContentsAsync(file, cancellation).ConfigureAwait(false);
             _knownId = file.Id;
         }
 
         return _known;
     }
 
-    private async Task<IgnoreRules> ReadThereAsync(FolderEntry file, CancellationToken cancellation)
+    private async Task<IgnoreRules> ReadContentsAsync(FolderEntry file, CancellationToken cancellation)
     {
         if (file.Size is 0 or > IgnoreRules.LongestFile)
         {

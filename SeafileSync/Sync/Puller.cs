@@ -134,7 +134,10 @@ internal sealed class Puller(
         int files = asked.Sum(change => CountFiles(change.Item, moved));
         bool isEmptying = files > 0 && files == synced.CountFiles() && !changes.Any(change => change is ItemAdded { Item.IsFolder: false });
 
-        if (files <= removals.Allowance && !isEmptying)
+        // Once asked, the question stays until it is answered, also when a single file has come since.
+        HashSet<long> held = [.. removals.Held];
+
+        if (files <= removals.Allowance && !isEmptying && !(files > 0 && asked.Any(change => held.Contains(change.Item.Key))))
         {
             removals.Hold([]);
             return changes;
@@ -440,7 +443,7 @@ internal sealed class Puller(
             return false;
         }
 
-        node.Item = node.Item with { Name = name };
+        scan.Renamed(node, name);
         _movedFolders |= node.IsFolder;
         return true;
     }

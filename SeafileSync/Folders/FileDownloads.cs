@@ -54,7 +54,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
 
     private readonly Dictionary<string, ArrivedFile> _arrived = [];
     private readonly Dictionary<string, Partial> _partials = [];
-    private readonly Dictionary<string, DateTimeOffset> _failed = [];
+    private readonly Dictionary<string, long> _failed = [];
 
     private Task _work = Task.CompletedTask;
 
@@ -241,12 +241,12 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
 
     private bool IsLeftAlone(string contentsId)
     {
-        if (!_failed.TryGetValue(contentsId, out DateTimeOffset at))
+        if (!_failed.TryGetValue(contentsId, out long at))
         {
             return false;
         }
 
-        if (clock.GetUtcNow() - at < TryAgainAfter)
+        if (clock.GetElapsedTime(at) < TryAgainAfter)
         {
             return true;
         }
@@ -317,7 +317,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
                 // Someone may have taken away the folder it was to go into, and then nothing is wrong with the file.
                 if (HasFolder(path))
                 {
-                    _failed[file.Id] = clock.GetUtcNow();
+                    _failed[file.Id] = clock.GetTimestamp();
                 }
 
                 if (_partials.Remove(file.Id, out Partial? partial))

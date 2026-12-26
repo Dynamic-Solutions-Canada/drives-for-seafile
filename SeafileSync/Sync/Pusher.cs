@@ -82,8 +82,18 @@ internal sealed class Pusher(
         SyncedItem[] counted = [.. scan.Missing.Where(gone => !held.HoldsDeletion(gone) && !deletions.IsAllowed(gone.Key))];
         int allowance = deletions.Allowance;
         int files = await CountFilesAsync(counted, allowance, cancellation).ConfigureAwait(false);
-        bool isHeld = files > allowance || (files > 0 && isOrdinary && !scan.Nodes.Any(node => node.Item.Kind == LocalKind.File));
-        deletions.Hold(isHeld ? counted.Select(gone => gone.Key) : []);
+        bool isEmptying = isOrdinary && !scan.Nodes.Any(node => node.Item.Kind == LocalKind.File);
+
+        // Once asked, the question stays until it is answered, also when a single file has come since.
+        HashSet<long> heldBefore = [.. deletions.Held];
+        bool isHeld = files > allowance || (files > 0 && (isEmptying || counted.Any(gone => heldBefore.Contains(gone.Key))));
+
+        // While a folder cannot be read, nothing counts as missing. That answers no question.
+        if (scan.Uncertain == 0)
+        {
+            deletions.Hold(isHeld ? counted.Select(gone => gone.Key) : []);
+        }
+
         List<SyncedItem> going = [];
 
         foreach (SyncedItem gone in scan.Missing)
@@ -474,7 +484,7 @@ internal sealed class Pusher(
             throw new FolderLostException();
         }
 
-        Commit next = present.Next(rootId, author!, _summary.ToString(), now);
+        Commit next = present.Next(rootId, author!, _summary.ToString(), present.TimeAfter(now));
 
         // From here on the change may be saved even if no answer comes, so it is written down first and no longer stopped.
         (agreed with { CommitId = next.Id }).Keep(synced);

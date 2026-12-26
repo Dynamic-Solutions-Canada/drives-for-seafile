@@ -52,7 +52,14 @@ internal sealed record SaveRecord(string CommitId, string BaseId, IReadOnlyList<
         {
             // Things may have been moved or replaced here since, so each item is looked up again.
             LocalScan scan = LocalScan.Run(local, synced, null);
-            Dictionary<string, LocalNode> added = scan.Nodes.Where(node => node.IsNew).ToDictionary(node => node.Path, StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, LocalNode> added = new(StringComparer.OrdinalIgnoreCase);
+
+            foreach (LocalNode node in scan.Nodes.Where(node => node.IsNew))
+            {
+                // Where Windows tells capital letters apart, two things can have the same place.
+                added.TryAdd(node.Path, node);
+            }
+
             record.WriteDown(synced, local, item => scan.Find(item.Item.Key)?.Path
                 ?? (added.TryGetValue(item.Path, out LocalNode? node) && node.IsFolder == item.Item.IsFolder ? node.Path : null));
         }

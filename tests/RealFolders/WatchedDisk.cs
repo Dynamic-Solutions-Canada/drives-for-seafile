@@ -27,6 +27,8 @@ public sealed class WatchedDisk(IDisk disk, IPrograms programs) : IDisk
 
     public string? IdentityOf(string folder) => disk.IdentityOf(folder) is { } real ? programs.IdentityOf(folder, real) : null;
 
+    public bool IsStillUsual(string? usualFolder, string folder) => programs.IsStillUsual && disk.IsStillUsual(usualFolder, folder);
+
     public DiskFile? Open(string path, bool whileQuiet)
     {
         if (disk.Open(path, whileQuiet) is not { } file)

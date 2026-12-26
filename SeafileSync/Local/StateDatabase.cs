@@ -25,7 +25,7 @@ public sealed record MirrorState(string LibraryId, string FolderName, string? Ro
 public sealed class StateDatabase : IFolderStore, IDisposable
 {
     /// <summary>Raised with every change to the tables. A file from another version is started afresh.</summary>
-    private const int SchemaVersion = 5;
+    private const int SchemaVersion = 6;
 
     private const string Schema = """
         CREATE TABLE folder_records (id TEXT PRIMARY KEY, contents BLOB NOT NULL) WITHOUT ROWID;
@@ -69,7 +69,7 @@ public sealed class StateDatabase : IFolderStore, IDisposable
             contents_id TEXT,
             checksum TEXT,
             PRIMARY KEY (drive_key, library_id, key)) WITHOUT ROWID;
-        CREATE TABLE drive_folders (drive_key TEXT PRIMARY KEY, folder TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE drive_folders (drive_key TEXT PRIMARY KEY, folder TEXT NOT NULL, disk_id TEXT) WITHOUT ROWID;
         CREATE TABLE library_tokens (library_id TEXT PRIMARY KEY, sealed_token BLOB NOT NULL) WITHOUT ROWID;
         """;
 
@@ -224,11 +224,22 @@ public sealed class StateDatabase : IFolderStore, IDisposable
     /// <summary>The folders of all drives, as <see cref="GetDriveFolder"/> has them.</summary>
     public IReadOnlyList<string> GetDriveFolders() => _file.Read("SELECT folder FROM drive_folders ORDER BY folder", row => row.GetString(0));
 
+    /// <summary>
+    /// The disk's own number for a drive's folder, by which it is found again if someone renames it. Null when the drive was
+    /// taken away and the folder only has files left in it, because then it is the person's to rename.
+    /// </summary>
+    public string? GetDriveFolderIdentity(string driveKey) =>
+        _file.ReadOne("SELECT disk_id FROM drive_folders WHERE drive_key = $drive", ("$drive", driveKey)) as string;
+
     /// <summary>Remembers the folder a drive is shown in.</summary>
-    public void SaveDriveFolder(string driveKey, string folder) => _file.Execute(
-        "INSERT OR REPLACE INTO drive_folders (drive_key, folder) VALUES ($drive, $folder)",
+    /// <param name="driveKey">The drive.</param>
+    /// <param name="folder">The folder's full path.</param>
+    /// <param name="identity">See <see cref="GetDriveFolderIdentity"/>.</param>
+    public void SaveDriveFolder(string driveKey, string folder, string? identity = null) => _file.Execute(
+        "INSERT OR REPLACE INTO drive_folders (drive_key, folder, disk_id) VALUES ($drive, $folder, $identity)",
         ("$drive", driveKey),
-        ("$folder", folder));
+        ("$folder", folder),
+        ("$identity", identity));
 
     /// <summary>Returns a library's token as it was handed in, sealed by the caller, or null.</summary>
     public byte[]? GetSealedToken(string libraryId) =>

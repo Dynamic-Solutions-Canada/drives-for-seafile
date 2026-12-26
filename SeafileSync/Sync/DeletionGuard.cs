@@ -1,3 +1,5 @@
+using SeafileSync.Local;
+
 namespace SeafileSync.Sync;
 
 /// <summary>
@@ -5,7 +7,9 @@ namespace SeafileSync.Sync;
 /// everyone.
 /// </summary>
 /// <param name="clock">Tells the time.</param>
-internal sealed class DeletionGuard(TimeProvider clock)
+/// <param name="synced">Remembers what someone has to agree to, so that the question outlasts the app.</param>
+/// <param name="mark">As what it is remembered there.</param>
+internal sealed class DeletionGuard(TimeProvider clock, SyncedTree synced, ItemMark mark)
 {
     /// <summary>How long nothing may have been deleted before a deletion counts as over.</summary>
     private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(1.5);
@@ -29,7 +33,7 @@ internal sealed class DeletionGuard(TimeProvider clock)
     private long _last;
 
     /// <summary>What someone has to agree to, and what they agreed to, by key.</summary>
-    private HashSet<long> _held = [];
+    private HashSet<long> _held = [.. synced.MarkedAs(mark)];
     private readonly HashSet<long> _allowed = [];
 
     /// <summary>
@@ -95,8 +99,30 @@ internal sealed class DeletionGuard(TimeProvider clock)
     {
         lock (_lock)
         {
-            _held = [.. keys];
+            SetHeld([.. keys]);
         }
+    }
+
+    private void SetHeld(HashSet<long> keys)
+    {
+        if (_held.SetEquals(keys))
+        {
+            return;
+        }
+
+        synced.InTransaction(() =>
+        {
+            foreach (long key in _held.Except(keys))
+            {
+                synced.Unmark(key, mark);
+            }
+
+            foreach (long key in keys.Except(_held))
+            {
+                synced.Mark(key, mark);
+            }
+        });
+        _held = keys;
     }
 
     /// <summary>
@@ -108,7 +134,7 @@ internal sealed class DeletionGuard(TimeProvider clock)
         lock (_lock)
         {
             _allowed.UnionWith(_held);
-            _held = [];
+            SetHeld([]);
             _saved.Clear();
         }
     }
@@ -165,7 +191,7 @@ internal sealed class DeletionGuard(TimeProvider clock)
             {
                 _meant.Clear();
                 _allowed.Clear();
-                _held = [];
+                SetHeld([]);
             }
         }
     }

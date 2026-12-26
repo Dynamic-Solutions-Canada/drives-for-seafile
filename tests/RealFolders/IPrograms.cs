@@ -30,4 +30,7 @@ public interface IPrograms
 
     /// <summary>Which folder this is said to be.</summary>
     string IdentityOf(string folder, string real);
+
+    /// <summary>Whether the system still uses the folder for what it did.</summary>
+    bool IsStillUsual { get; }
 }

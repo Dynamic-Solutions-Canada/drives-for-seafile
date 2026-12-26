@@ -19,6 +19,7 @@ internal static class OrdinaryFolderTests
         ("a folder emptied on the server is not emptied here without asking", AsksBeforeEmptyingHere),
         ("a folder emptied here does not empty the server without asking", AsksBeforeEmptyingThere),
         ("a folder that is missing deletes nothing, and goes on once it is back", StopsWhileMissing),
+        ("a folder that the system replaces by another while it is synced deletes nothing on the server", StopsWhenMovedByTheSystem),
         ("another folder in the place of the one that was chosen is left alone", LeavesReplacedFolder),
         ("a full disk stops downloads and damages nothing", StopsAtFullDisk),
         ("downloads that were cut short are cleared away and made again", ClearsCutShortDownloads),
@@ -28,6 +29,9 @@ internal static class OrdinaryFolderTests
         ("nothing is put into the folder that a link leads to", NeverWritesThroughLinks),
         ("a locked file stays protected when a new version arrives", ProtectsNewVersion),
         ("a file moved to where someone made a folder and put it in ends up there", GoesIntoFolderInItsPlace),
+        ("a file that the list leaves out, but that the server has, survives being saved", KeepsSyncingIgnoredFile),
+        ("a list of what to leave out that is edited here counts at once", FollowsEditedList),
+        ("a large folder that both sides have already is joined in one go", JoinsManyAtOnce),
         ("a new name or date sends no contents", SendsNoContentsForNames),
         ("opening the folder again after a restart sends and downloads nothing", RestsAfterRestart),
     ];
@@ -39,6 +43,71 @@ internal static class OrdinaryFolderTests
         ("a folder that is gone from the server deletes nothing here", StopsWithoutCloudFolder),
         ("changes around the folder at the moment of saving stay", KeepsChangesAround),
     ];
+
+    /// <summary>Most programs save by writing a new file and giving it the old one's name.</summary>
+    private static async Task KeepsSyncingIgnoredFile()
+    {
+        using Computer pc = new();
+        pc.Server.EditOutside(all => all[IgnoreRules.FileName] = "*.iso\n");
+        pc.Server.Edit(all => (all["a.txt"], all["old.iso"], all["F/half.part"]) = ("a", "there already", "h"));
+        await pc.OpenAllAsync();
+        pc.Folder.Replace("old.iso", "changed");
+        pc.Folder.Replace("F/half.part", "h2");
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Equal("changed", pc.Server.Contents["old.iso"], "the file on the server");
+        Harness.Equal("h2", pc.Server.Contents["F/half.part"], "a file that would not be sent because of its name");
+    }
+
+    /// <summary>What is added to the list here counts at once, and what is taken out of it once the server has the new list.</summary>
+    private static async Task FollowsEditedList()
+    {
+        using Computer pc = new();
+
+        if (pc.Server.Place.Length > 0)
+        {
+            return;
+        }
+
+        pc.Server.Edit(all => (all[IgnoreRules.FileName], all["a.txt"]) = ("*.iso", "a"));
+        await pc.OpenAllAsync();
+        pc.Folder.MakeFolder("F");
+        pc.Folder.Write("F/disc.iso", "large");
+        pc.Folder.Write("F/x.log", "secret");
+        pc.Folder.Write(IgnoreRules.FileName, "*.log");
+
+        // Only the folders that Windows named, so that the rest has to be found because the list is another one.
+        pc.Sync.Notice(string.Empty);
+        pc.Sync.Notice("F");
+
+        for (int round = 0; round < 10 && pc.Sync.HasWork; round++)
+        {
+            await pc.OrdinaryFolder.RunAsync();
+            Harness.Check(!pc.Server.Contents.ContainsKey("F/x.log"), "what the new list leaves out not to be sent");
+        }
+
+        Harness.Equal("large", pc.Server.Contents["F/disc.iso"], "what is no longer left out");
+        Harness.Equal("secret", pc.Folder.Files["F/x.log"].Contents, "the file that stays here");
+    }
+
+    /// <summary>As when a folder that has everything already is synced for the first time.</summary>
+    private static async Task JoinsManyAtOnce()
+    {
+        using Computer pc = new();
+        const int count = 700;
+
+        Enumerable.Range(0, 7).ToList().ForEach(i => pc.Folder.MakeFolder($"F{i}"));
+
+        for (int i = 0; i < count; i++)
+        {
+            pc.Folder.Write($"F{i % 7}/{i}.txt", $"{i}");
+        }
+
+        pc.Server.Edit(all => Enumerable.Range(0, count).ToList().ForEach(i => all[$"F{i % 7}/{i}.txt"] = $"{i}"));
+        SyncResult result = await pc.SyncAsync();
+        Harness.Check(result is { HasMore: false, IsComplete: true }, $"one round to be enough, not {result}");
+        Harness.Equal(0L, pc.Server.BytesReceived, "bytes sent");
+        await pc.CheckSameAsync();
+    }
 
     private static async Task GoesIntoFolderInItsPlace()
     {
@@ -204,10 +273,14 @@ internal static class OrdinaryFolderTests
         SyncResult result = await RoundsAsync(pc);
         Harness.Equal(2, result.HeldRemovals, "deletions held although there are few");
         Harness.Same(["F = folder", "F/a.txt = a", "b.txt = b"], pc.Folder.Shown, "this computer");
+        pc.Server.Edit(all => all["new.txt"] = "n");
+        Harness.Equal(2, (await RoundsAsync(pc)).HeldRemovals, "deletions held once there is a file again");
+        pc.Restart();
+        Harness.Equal(2, (await RoundsAsync(pc)).HeldRemovals, "deletions held after a restart");
         await pc.Sync.KeepRemovedAsync();
         await RoundsAsync(pc);
         Harness.Check((await RoundsAsync(pc)).IsComplete, "it to be done");
-        Harness.Same(["F = folder", "F/a.txt = a", "b.txt = b"], pc.Server.Shown, "the server");
+        Harness.Same(["F = folder", "F/a.txt = a", "b.txt = b", "new.txt = n"], pc.Server.Shown, "the server");
     }
 
     private static async Task AsksBeforeEmptyingThere()
@@ -217,10 +290,38 @@ internal static class OrdinaryFolderTests
         pc.Folder.Delete("b.txt");
         Harness.Equal(2, (await RoundsAsync(pc)).HeldDeletions, "deletions held although there are few");
         Harness.Same(["F = folder", "F/a.txt = a", "b.txt = b"], pc.Server.Shown, "the server");
+
+        // Something new comes in, as it soon does on a desktop. That is no answer.
+        pc.Folder.Write("new.txt", "n");
+        Harness.Equal(2, (await RoundsAsync(pc)).HeldDeletions, "deletions held once there is a file again");
+        pc.Restart();
+        Harness.Equal(2, (await RoundsAsync(pc)).HeldDeletions, "deletions held after a restart");
+
+        // Nor is a moment in which another folder cannot be read.
+        pc.Folder.MakeFolder("G");
+        await RoundsAsync(pc);
+        pc.Folder.Unlistable.Add("G");
+        await RoundsAsync(pc);
+        pc.Folder.Unlistable.Clear();
+        Harness.Equal(2, (await RoundsAsync(pc)).HeldDeletions, "deletions held once everything can be read again");
         await pc.Sync.UndoDeletionsAsync();
         await RoundsAsync(pc);
         await pc.CheckSameAsync();
-        Harness.Same(["F = folder", "F/a.txt = a", "b.txt = b"], pc.Folder.Shown, "this computer");
+        Harness.Same(["F = folder", "F/a.txt = a", "G = folder", "b.txt = b", "new.txt = n"], pc.Folder.Shown, "this computer");
+    }
+
+    /// <summary>As when OneDrive takes over the person's documents and moves them, at the worst moment.</summary>
+    private static async Task StopsWhenMovedByTheSystem()
+    {
+        using Computer pc = await WithFilesAsync(("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c"));
+        pc.Folder.Write("new.txt", "n");
+        pc.Server.BeforeNextBlock = () =>
+        {
+            pc.Real.IsStillUsual = false;
+            pc.Folder.Delete("a.txt");
+        };
+        await Harness.FailsAsync<FolderLostException>(() => RoundsAsync(pc), "a round in which the folder's files are moved away");
+        Harness.Check(pc.Server.Shown.Contains("a.txt = a"), "what was moved away to be on the server still");
     }
 
     /// <summary>As when the disk it is on is not connected.</summary>

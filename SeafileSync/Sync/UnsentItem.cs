@@ -7,6 +7,9 @@ public enum UnsentChange
     Edited,
     Moved,
     Deleted,
+
+    /// <summary>Nobody can tell, because this computer does not let the app look into the folder.</summary>
+    Unknown,
 }
 
 /// <summary>Why the server does not have a change yet.</summary>
@@ -29,6 +32,9 @@ public enum UnsentReason
 
     /// <summary>So much was deleted here that the person has to agree first.</summary>
     NeedsAnswer,
+
+    /// <summary>This computer does not let the app look into the folder.</summary>
+    Unreadable,
 }
 
 /// <summary>Something on this computer that the server does not have like this yet.</summary>

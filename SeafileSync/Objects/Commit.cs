@@ -21,6 +21,12 @@ public sealed record Commit(string Id, string RootId, string LibraryName, string
     /// <summary>What describes one commit and must not be carried over to the next.</summary>
     private static readonly string[] OwnFields = ["conflict", "new_merge", "repaired", "device_name", "client_version"];
 
+    /// <summary>
+    /// How far a computer's clock may be behind a state's time for that time to be believed, in seconds: 90 days. A state
+    /// from further ahead comes from a computer whose clock is wrong.
+    /// </summary>
+    private const long MostBehind = 90L * 24 * 60 * 60;
+
     /// <exception cref="SeafileException">The contents are not a commit.</exception>
     public static Commit Parse(ReadOnlySpan<byte> json)
     {
@@ -33,6 +39,18 @@ public sealed record Commit(string Id, string RootId, string LibraryName, string
 
         return new Commit(commit.CommitId!, commit.RootId!, commit.RepoName ?? string.Empty, commit.ParentId, commit.Ctime, json.ToArray()) { SecondParentId = commit.SecondParentId };
     }
+
+    /// <summary>
+    /// When to say that a state was made that follows this one. A server that keeps history for a limited time drops
+    /// everything before the first state that is older than that, so one from a computer whose clock is behind could cost
+    /// everyone the versions before it.
+    /// </summary>
+    /// <param name="now">This computer's time, in seconds since 1970 (UTC).</param>
+    /// <returns>
+    /// That time, or a second after this state if that is later. One far in the future is a fault that must not spread. Two
+    /// states never get the same time, because one that brings back the contents of an earlier one would also get its ID.
+    /// </returns>
+    public long TimeAfter(long now) => Created >= now && Created - now <= MostBehind ? Created + 1 : now;
 
     /// <summary>Describes a new state that follows this one.</summary>
     /// <param name="rootId">The new top folder.</param>

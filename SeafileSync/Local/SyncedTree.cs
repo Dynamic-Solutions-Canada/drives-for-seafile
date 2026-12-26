@@ -19,7 +19,7 @@ public sealed record SyncedItem(long Key, long Parent, FolderEntry Entry)
     public bool IsFolder => Entry.IsFolder;
 }
 
-/// <summary>What the app did to an item that it has to undo one day, also after a restart.</summary>
+/// <summary>What has to be known about an item after a restart, apart from what both sides agreed on.</summary>
 public enum ItemMark
 {
     /// <summary>It locked the file on the server, because the document is open here.</summary>
@@ -27,6 +27,15 @@ public enum ItemMark
 
     /// <summary>It keeps programs here from changing the item, because the server would refuse the change.</summary>
     Protected = 2,
+
+    /// <summary>It was deleted here, and someone has to agree before it is deleted on the server.</summary>
+    DeletionHeld = 3,
+
+    /// <summary>It was deleted on the server, and someone has to agree before it is deleted here.</summary>
+    RemovalHeld = 4,
+
+    /// <summary>For the top folder: the server was put back to an earlier state, and not everything was compared with that yet.</summary>
+    PutBack = 5,
 }
 
 /// <summary>
@@ -96,6 +105,26 @@ public sealed class SyncedTree
             ("$created", value?.Created),
             ("$drive", _driveKey),
             ("$library", _libraryId));
+    }
+
+    /// <summary>
+    /// Whether the server was put back to an earlier state, and not everything was compared with that yet. What it has can then
+    /// be older than what is here, also where nobody changed anything here since.
+    /// </summary>
+    internal bool WasPutBack
+    {
+        get => MarkedAs(ItemMark.PutBack).Count > 0;
+        set
+        {
+            if (value)
+            {
+                Mark(Top, ItemMark.PutBack);
+            }
+            else if (WasPutBack)
+            {
+                Unmark(Top, ItemMark.PutBack);
+            }
+        }
     }
 
     /// <summary>

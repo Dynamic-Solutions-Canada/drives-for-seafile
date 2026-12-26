@@ -39,6 +39,8 @@ public sealed class RealFolder : ITestFolder, IPrograms, IDisposable
 
     public bool IsIntact { get; set; } = true;
 
+    public bool IsStillUsual { get; set; } = true;
+
     public Dictionary<string, ItemAccess> Access { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public int? StopAfterChanges { get; set; }
@@ -189,13 +191,39 @@ public sealed class RealFolder : ITestFolder, IPrograms, IDisposable
             return;
         }
 
-        if (_disk.Look(source)!.Kind == LocalKind.Folder)
+        bool isFolder = _disk.Look(source)!.Kind == LocalKind.Folder;
+        TryAFewTimes(() =>
         {
-            Directory.Move(source, target);
-        }
-        else
+            if (isFolder)
+            {
+                Directory.Move(source, target);
+            }
+            else
+            {
+                File.Move(source, target);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Does what a person does when Windows refuses something because a program has a file open for a moment. A program that
+    /// keeps it open still makes the test fail.
+    /// </summary>
+    private static void TryAFewTimes(Action action)
+    {
+        const int most = 20;
+
+        for (int attempt = 1; ; attempt++)
         {
-            File.Move(source, target);
+            try
+            {
+                action();
+                return;
+            }
+            catch (Exception e) when (attempt < most && e is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(50);
+            }
         }
     }
 

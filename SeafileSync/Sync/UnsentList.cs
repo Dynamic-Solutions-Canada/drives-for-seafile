@@ -37,6 +37,7 @@ internal static class UnsentList
             items.Add(new UnsentItem(scan.PlaceOf(gone), gone.IsFolder, UnsentChange.Deleted, reason));
         }
 
+        items.AddRange(scan.Unreadable.Select(folder => new UnsentItem(folder, IsFolder: true, UnsentChange.Unknown, UnsentReason.Unreadable)));
         return [.. items.OrderBy(item => item.Path, StringComparer.CurrentCultureIgnoreCase)];
     }
 }

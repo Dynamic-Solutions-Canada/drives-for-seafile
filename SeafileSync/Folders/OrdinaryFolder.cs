@@ -9,14 +9,15 @@ namespace SeafileSync.Folders;
 /// the person: nothing is added to them, and nothing in them is ever changed before it is certain what it replaces.
 /// </summary>
 /// <param name="disk">The disk.</param>
-/// <param name="folder">The folder's full path.</param>
-/// <param name="identity">What <see cref="IDisk.IdentityOf"/> said about the folder when the person chose it.</param>
+/// <param name="pair">The folder, and what was known about it when the person chose it.</param>
 /// <param name="records">What is known about its files.</param>
 /// <param name="synced">What both sides last agreed on.</param>
 /// <param name="downloads">Brings the contents of files here.</param>
 /// <param name="clock">Tells the time.</param>
-internal sealed class OrdinaryFolder(IDisk disk, string folder, string identity, LocalRecords records, SyncedTree synced, FileDownloads downloads, TimeProvider clock) : ILocalFolder, IDocumentFolder
+internal sealed class OrdinaryFolder(IDisk disk, FolderPair pair, LocalRecords records, SyncedTree synced, FileDownloads downloads, TimeProvider clock) : ILocalFolder, IDocumentFolder
 {
+    private readonly string _folder = pair.Folder;
+
     private readonly SettledContents _settled = new(clock);
 
     /// <summary>The files that were opened to be sent, by path, and where their checksums come from.</summary>
@@ -30,7 +31,7 @@ internal sealed class OrdinaryFolder(IDisk disk, string folder, string identity,
 
     /// <summary>The full path of something in the folder.</summary>
     public string FullPath(string relative) =>
-        relative.Length == 0 ? folder : Path.Combine(folder, relative.Replace('/', Path.DirectorySeparatorChar));
+        relative.Length == 0 ? _folder : Path.Combine(_folder, relative.Replace('/', Path.DirectorySeparatorChar));
 
     /// <inheritdoc/>
     /// <remarks>
@@ -101,7 +102,7 @@ internal sealed class OrdinaryFolder(IDisk disk, string folder, string identity,
         {
             try
             {
-                return disk.IdentityOf(folder) == identity;
+                return disk.IdentityOf(_folder) == pair.Identity && disk.IsStillUsual(pair.UsualFolder, _folder);
             }
             catch (Exception e) when (IsExpected(e))
             {

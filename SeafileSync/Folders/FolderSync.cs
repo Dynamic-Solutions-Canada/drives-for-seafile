@@ -17,6 +17,12 @@ namespace SeafileSync.Folders;
 /// <param name="CloudPath">The folder in the library, with forward slashes. Empty for all of it.</param>
 public sealed record FolderPair(string Id, string Folder, string Identity, string LibraryId, string CloudPath)
 {
+    /// <summary>
+    /// Which of the person's usual folders it was when it was chosen, such as "MyDocuments". Null for any other. Windows can
+    /// be told to keep such a folder elsewhere, and then its files are being moved away rather than deleted.
+    /// </summary>
+    public string? UsualFolder { get; init; }
+
     /// <summary>What the keys of folders begin with. Those of drives never do.</summary>
     private const string KeyStart = "folder:";
 
@@ -51,7 +57,7 @@ public sealed class FolderSync : IAsyncDisposable
 
         Synced = state.OpenTree(pair.StateKey, pair.LibraryId);
         Downloads = new FileDownloads(new FileReader(client, blocks), disk, pair.Folder, clock);
-        _local = new OrdinaryFolder(disk, pair.Folder, pair.Identity, state.OpenRecords(pair.StateKey, pair.LibraryId), Synced, Downloads, clock);
+        _local = new OrdinaryFolder(disk, pair, state.OpenRecords(pair.StateKey, pair.LibraryId), Synced, Downloads, clock);
         Documents = new DocumentLocks(client, Synced, _local, clock, pair.CloudPath);
         Protection = new ItemProtection(Synced, _local);
         _local.OwnerFilesSeen += Documents.NoticeFolder;

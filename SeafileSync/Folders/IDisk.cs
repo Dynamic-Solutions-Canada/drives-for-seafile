@@ -70,6 +70,14 @@ public interface IDisk
     /// <returns>Null when there is no such folder.</returns>
     string? IdentityOf(string folder);
 
+    /// <summary>
+    /// Whether the system still uses a folder for what it did when the person chose it, such as their documents. When it uses
+    /// another one now, what is gone from this one was moved there.
+    /// </summary>
+    /// <param name="usualFolder">See <see cref="FolderPair.UsualFolder"/>. Null for a folder that the system has no use for.</param>
+    /// <param name="folder">The folder that was chosen.</param>
+    bool IsStillUsual(string? usualFolder, string folder) => true;
+
     /// <summary>Opens a file to read it. Others may go on using it as they like afterwards.</summary>
     /// <param name="path">The file.</param>
     /// <param name="whileQuiet">

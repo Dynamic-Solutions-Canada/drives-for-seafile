@@ -15,6 +15,7 @@ internal static class UnsentTests
         ("the list says what is being sent at the moment", SaysWhatIsBeingSent),
         ("changes stay listed while the server cannot be reached and after a restart", KeepsThemWhileOffline),
         ("deletions that need an answer are listed as such", ListsHeldDeletions),
+        ("a folder that cannot be looked into is listed", ListsUnreadableFolder),
         ("nothing is listed as deleted when the whole folder disappeared", IgnoresLostFolder),
     ];
 
@@ -92,6 +93,17 @@ internal static class UnsentTests
         await ListIsAsync(pc, ["new.txt Added InLine"]);
 
         pc.Server.IsOffline = false;
+        await pc.SyncAsync();
+        await ListIsAsync(pc, []);
+    }
+
+    private static async Task ListsUnreadableFolder()
+    {
+        using Computer pc = await StartAsync();
+        pc.Folder.Unlistable.Add("Docs");
+        await pc.SyncAsync();
+        await ListIsAsync(pc, ["Docs/ Unknown Unreadable"]);
+        pc.Folder.Unlistable.Clear();
         await pc.SyncAsync();
         await ListIsAsync(pc, []);
     }

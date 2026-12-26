@@ -31,6 +31,10 @@ internal static class TroubleTests
         ("moving sends no contents again", MovesWithoutSending),
         ("a file that changes while it is read is never saved half old and half new", NeverSavesHalfAFile),
         ("a server put back from a backup does not take newer files along", KeepsNewerThanBackup),
+        ("a server of which only a part was put back takes no newer files along either", KeepsNewerThanPartOfBackup),
+        ("a state from before the last save, which someone still names, is not followed", IgnoresOldHead),
+        ("a computer with a wrong clock does not make the server look put back", FollowsWrongClocks),
+        ("a state is never dated before the one it follows", KeepsStatesInOrder),
         ("an earlier state brought back on the website is followed", FollowsRevertedLibrary),
         ("a server that keeps no history is followed after a long time away", FollowsWithoutHistory),
         ("losing the remembered state of a library that may only be read", RecoversReadOnlyLibrary),
@@ -363,10 +367,15 @@ internal static class TroubleTests
         Harness.Equal(501, (await pc.SyncAsync()).HeldDeletions, "held deletions");
         pc.Restart();
         Harness.Equal(501, (await pc.SyncAsync()).HeldDeletions, "held deletions after a restart");
+
+        // Fewer than there have to be for a question. But this one was asked, and nobody answered it.
+        pc.Restart();
+        pc.Server.Edit(all => all.Keys.Where(path => path.StartsWith("Many0/", StringComparison.Ordinal)).Take(100).ToList().ForEach(path => all.Remove(path)));
+        Harness.Check((await pc.SyncOnceAsync()).HeldDeletions is > 0 and < 501, "the rest of them to be held still");
         await pc.Sync.UndoDeletionsAsync();
         await UntilCompleteAsync(pc);
         await pc.CheckSameAsync();
-        Harness.Equal(503, pc.Server.Contents.Count, "items on the server");
+        Harness.Equal(403, pc.Server.Contents.Count, "items on the server");
     }
 
     private static async Task ChangesAfterLostAnswer()
@@ -592,6 +601,84 @@ internal static class TroubleTests
         Harness.Same([], seen.Except(["first first", "BBBBBBBB", "DDDDDDDD"]), "contents that no file ever had");
     }
 
+    /// <summary>Which state is the present one, and the states themselves, are kept in two places on a server.</summary>
+    private static async Task KeepsNewerThanPartOfBackup()
+    {
+        // With more history than is looked back through, too.
+        foreach ((bool isHeadOnly, int earlier) in new[] { (true, 0), (false, 0), (true, 260) })
+        {
+            using Computer pc = await WithFilesAsync(("a.txt", "a"), ("same.txt", "s"));
+
+            for (int i = 0; i < earlier; i++)
+            {
+                pc.Wait(TimeSpan.FromMinutes(1));
+                pc.Server.Edit(all => all["a.txt"] = i == earlier - 1 ? "a" : $"a{i}");
+            }
+
+            await UntilCompleteAsync(pc);
+            Action restore = isHeadOnly ? pc.Server.BackUpHead() : pc.Server.BackUpStates();
+            pc.Wait(TimeSpan.FromHours(1));
+            pc.Folder.Write("a.txt", "newer");
+            pc.Folder.Write("new.txt", "new");
+            await UntilCompleteAsync(pc);
+            pc.Wait(TimeSpan.FromHours(1));
+            restore();
+            await UntilCompleteAsync(pc);
+            await pc.CheckSameAsync();
+            string[] contents = [.. pc.Server.Contents.Values.OfType<string>().Order(StringComparer.Ordinal)];
+            Harness.Same(["a", "new", "newer", "s"], contents, $"files on the server, only the head was put back: {isHeadOnly}, {earlier} earlier states");
+        }
+    }
+
+    /// <summary>Whoever starts a round asked for the state before that, and an earlier round can have ended in between.</summary>
+    private static async Task IgnoresOldHead()
+    {
+        using Computer pc = await WithFilesAsync(("a.txt", "a"));
+        string old = pc.Server.Head;
+        pc.Folder.Write("a.txt", "newer");
+        pc.Folder.Write("new.txt", "new");
+        await UntilCompleteAsync(pc);
+        await pc.Sync.RunAsync(old);
+        await UntilCompleteAsync(pc);
+        await pc.CheckSameAsync();
+        Harness.Same(["a.txt = newer", "new.txt = new"], pc.Server.Shown, "the server");
+    }
+
+    private static async Task FollowsWrongClocks()
+    {
+        using Computer pc = await WithFilesAsync(("a.txt", "a"), ("b.txt", "b"));
+        pc.Folder.Write("mine.txt", "m");
+        await UntilCompleteAsync(pc);
+        pc.Wait(TimeSpan.FromDays(-30));
+
+        // More than are looked back through.
+        for (int i = 0; i < 260; i++)
+        {
+            pc.Server.Edit(all => all["b.txt"] = $"b{i}");
+        }
+
+        pc.Server.Edit(all => all.Remove("a.txt"));
+        await UntilCompleteAsync(pc);
+        await pc.CheckSameAsync();
+        Harness.Same(["b.txt = b259", "mine.txt = m"], pc.Server.Shown, "the server, with what was deleted there gone");
+    }
+
+    private static async Task KeepsStatesInOrder()
+    {
+        using Computer pc = await WithFilesAsync(("a.txt", "a"));
+        pc.Folder.Write("b.txt", "b");
+        await UntilCompleteAsync(pc);
+        long before = pc.Server.HeadTime;
+        pc.Wait(TimeSpan.FromDays(-3));
+        pc.Folder.Write("c.txt", "c");
+        await UntilCompleteAsync(pc);
+        Harness.Check(pc.Server.HeadTime > before, "a state not to be dated before the last one, although the clock is behind");
+        pc.Wait(TimeSpan.FromDays(-400));
+        pc.Folder.Write("d.txt", "d");
+        await UntilCompleteAsync(pc);
+        Harness.Check(pc.Server.HeadTime < before, "a time far ahead not to be passed on");
+    }
+
     private static async Task KeepsNewerThanBackup()
     {
         foreach (bool someoneWasQuicker in new[] { false, true })
@@ -618,11 +705,15 @@ internal static class TroubleTests
             await UntilCompleteAsync(pc);
             await pc.CheckSameAsync();
             string[] left = Computer.HasOrdinaryFolder ? ["online.txt = o"] : [];
+
+            // Nobody can tell whether this one is older or newer than what the server has now, so it is kept.
+            string[] kept = someoneWasQuicker ? [$"both.txt (SFConflict Test PC {Computer.TimeInNames.Replace("22-15", "00-15", StringComparison.Ordinal).Replace("12-24", "12-25", StringComparison.Ordinal)}).txt = b"] : [];
             Harness.Same(
                 [
                     "a.txt = a",
                     $"a.txt (SFConflict Test PC {Computer.TimeInNames.Replace("22-15", "00-15", StringComparison.Ordinal).Replace("12-24", "12-25", StringComparison.Ordinal)}).txt = newer",
                     $"both.txt = {(someoneWasQuicker ? "b2" : "b")}",
+                    .. kept,
                     "gone.txt = g",
                     "new.txt = new",
                     .. left,

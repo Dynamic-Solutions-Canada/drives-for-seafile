@@ -47,7 +47,13 @@ public static class LocalNames
     /// The files with which AutoCAD, Access and InDesign tell others on a shared disk that a document is open. They say
     /// nothing true on another computer.
     /// </summary>
-    private static readonly string[] OpenMarkExtensions = [".dwl", ".dwl2", ".laccdb", ".idlk"];
+    private static readonly string[] OpenMarkExtensions = [".dwl", ".dwl2", ".laccdb", ".ldb", ".idlk"];
+
+    /// <summary>
+    /// What browsers call a file until all of it was downloaded, and AutoCAD what it saves by itself in between. Half a file
+    /// is of no use on other computers, but nobody else may delete it either.
+    /// </summary>
+    private static readonly string[] UnfinishedExtensions = [".crdownload", ".opdownload", ".partial", ".part", ".sv$", ".ac$"];
 
     /// <summary>
     /// Whether opening such a file is enough for Windows or a mail program to give it a new date. A new date alone then
@@ -90,10 +96,11 @@ public static class LocalNames
         || (name.StartsWith('~') && name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// Whether a new file is one that belongs on the server. Left out are leftovers, and names that Windows itself
-    /// cannot open again but that Linux programs can make here.
+    /// Whether a new file is one that belongs on the server. Left out are leftovers, files that are not finished, and names
+    /// that Windows itself cannot open again but that Linux programs can make here.
     /// </summary>
-    public static bool IsToBeSent(string name) => !IsLeftover(name) && IsUsable(name);
+    public static bool IsToBeSent(string name) =>
+        !IsLeftover(name) && !UnfinishedExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase) && IsUsable(name);
 
     /// <summary>Whether every computer can show something with this name.</summary>
     public static bool IsUsable(string name) => Check(name) == NameProblem.None && !HasBrokenCharacter(name);

@@ -9,7 +9,7 @@ using SeafileSync.Trees;
 namespace SeafileSync.Sync;
 
 /// <summary>
-/// Recognises a file that the server has already although its ID says otherwise. The ID depends on where a file was cut
+/// Recognises a file that the server has already, also when its ID says otherwise. The ID depends on where a file was cut
 /// into parts, and each Seafile program cuts large files in its own way. Without this, a folder that another program
 /// synced before would get a second copy of every large file in it.
 /// </summary>
@@ -112,11 +112,6 @@ internal sealed class KnownContents(SyncClient client, LibraryTree tree, SyncedT
     /// <returns>The ID by which the server knows these contents. Null when it does not have them there, or cannot say.</returns>
     public async Task<string?> FindAsync(LocalNode node, LocalFile file, string rootId, CancellationToken cancellation)
     {
-        if (file.Size <= NeverCut)
-        {
-            return null;
-        }
-
         FolderEntry? there = node.Synced?.Entry ?? await FindThereAsync(node, rootId, cancellation).ConfigureAwait(false);
 
         if (there is null || there.IsFolder || there.Size != file.Size)
@@ -126,10 +121,7 @@ internal sealed class KnownContents(SyncClient client, LibraryTree tree, SyncedT
 
         try
         {
-            FileObject known = await client.GetFileAsync(there.Id, cancellation).ConfigureAwait(false);
-            long[] lengths = await client.GetBlockSizesAsync(there.Id, cancellation).ConfigureAwait(false);
-            bool isSame = lengths.Length == known.BlockIds.Count && await ConsistsOfAsync(file.Contents, known.BlockIds, lengths, cancellation).ConfigureAwait(false);
-            return isSame ? there.Id : null;
+            return await IsSameAsync(file, there, cancellation).ConfigureAwait(false) ? there.Id : null;
         }
         catch (SeafileException e) when (e.Error is SeafileError.NotFound or SeafileError.ServerFault or SeafileError.UnexpectedAnswer)
         {
