@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | `npm test` | Runs the checks in `tests/` | The formats, names, syncing both ways and what is remembered are right, against made-up data. Part of it is a search: thousands of random changes on both sides, with files in use, crashes and lost connections, after which nothing may be lost and both sides must be the same |
 | `npm run test:live` | Starts a throwaway Seafile server and runs `live-tests/SeafileSync.Live.Tests` | The same code works with a real server |
-| `npm run test:live:windows` | Runs `live-tests/CloudDrives.Live.Tests` in a throwaway Windows VM session against that server | Drives work in real Windows: listing, reading, changing, the recycle bin, open files, offline, restart, uninstall. Not what the app's windows look like |
+| `npm run test:live:windows` | Runs `live-tests/CloudDrives.Live.Tests` in a throwaway Windows VM session against that server | Drives and synced folders work in real Windows: listing, reading, changing, the recycle bin, open files, offline, restart, uninstall. Not what the app's windows look like |
 | `npm run verify:desktop` | Debug compile on Windows | The app compiles, XAML included |
 | `npm run package:desktop:dev` | Signed package with the development identity | It packages. Not that it installs or runs |
 | `npm run install:desktop` | Builds that package, installs it on the PC and starts it | It installs and starts |
@@ -38,7 +38,7 @@ After a change to `SeafileSync/Sync/`, search longer than `npm test` does. These
 | `TEST_PART` | `1/4` runs every fourth scenario, starting with the first, so that four runs side by side cover them all |
 | `TEST_LIMIT_SECONDS` | How long one scenario may take |
 
-For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. That suite has five groups: `DriveScenarios` for everyday use, `EditingScenarios` for changes, `LockScenarios` for locks and folder rights, `ExplorerScenarios` for pictures, menu commands, pausing and the list of unsent files, and `SafetyScenarios` for everything that could lose a file, such as the app being ended, a server in trouble or a full disk. [data-safety.md](data-safety.md) says which check proves what.
+For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. It first runs the checks for ordinary folders from `tests/` with the real disk, four parts side by side. After that come seven groups: `DiskScenarios` for what the app does to single files, `FolderScenarios` for synced folders, `DriveScenarios` for everyday use, `EditingScenarios` for changes, `LockScenarios` for locks and folder rights, `ExplorerScenarios` for pictures, menu commands, pausing and the list of unsent files, and `SafetyScenarios` for everything that could lose a file, such as the app being ended, a server in trouble or a full disk. [data-safety.md](data-safety.md) says which check proves what.
 
 ## The throwaway server
 
@@ -57,6 +57,8 @@ Install the development package in a throwaway session of the test VM, as `live-
 - "Share link…" opens a window in front of Explorer. The link works in a private browser window, and no longer after "Stop sharing". "Older versions" and "View on website" open the browser signed in.
 - A folder of photos shows pictures, and the files stay online.
 - Pausing from the tray menu changes the icon and its text. "Waiting changes" lists a file saved meanwhile, and is empty again after resuming.
+- "Synced folders" suggests Documents and the others. Syncing one makes a library of that name, and a folder in another library can be chosen or made. A folder in OneDrive or `C:\Windows` is refused with the reason.
+- Renaming a synced folder makes its row say that it is missing, and renaming it back clears that. Emptying one asks before the server is emptied.
 - Turning a department on and off adds and removes its drive.
 - Open, on the page and in the tray popup, opens the drive under its own name.
 - With the server stopped, the page and tray say so, and opened files still open. Starting it again, or Try again, brings it back.

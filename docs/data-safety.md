@@ -95,7 +95,33 @@ The ways come from three places: this app's own design, the reported faults and 
 | The person puts the drives on a network drive, a stick, or in OneDrive | The app refuses the folder and says why | Windows: "the drives are not put where they cannot work" |
 | The disk is full | A download that does not fit fails, and nothing here is replaced by part of a file. Downloads leave 100 MB free, and the app says so. **Found by a Windows check:** when not one byte is left, Windows goes on refusing every online file that was opened then, also once there is room | Windows: "a full disk loses and damages nothing" |
 
+## In synced folders
+
+Everything above holds for folders such as Documents too, and most quick checks run three times: for a drive, for an ordinary folder synced with a whole library, and for one synced with a part of a library. The last two also run on Windows with its real disk. What follows can only happen in an ordinary folder.
+
+| What could happen | Protection | Check |
+| --- | --- | --- |
+| Two sides that both have files are joined for the first time | Nothing counts as deleted. The same file on both sides is recognised, and one that differs is kept twice | Quick: "a folder that is on both sides already is joined…", "a copy of the same files is recognised…". Windows: "what is on both sides becomes the same, and stays so" |
+| The folder is not there, because it was moved or renamed | Syncing stops, the app says so, and it goes on once the folder is back | Quick: "a folder that is missing deletes nothing…". Windows: "one that is away or replaced deletes nothing" |
+| Another folder is in its place, for example after Windows was set up again | It is told apart by the disk's own number for it. The app asks before it uses that one, and then joins both sides afresh | Quick: "another folder in the place of the one that was chosen is left alone". Windows: the same as above |
+| One side is emptied, or loses more than 500 files | The other side keeps them until someone agrees, however few there are. This also holds for what the server deletes, because here there is no second copy | Quick: "a folder emptied here does not empty the server…", "a folder emptied on the server is not emptied here…", "many deletions on the server wait…". Windows: "emptying either side asks first" |
+| The folder on the server is deleted or renamed | Nothing is deleted here. The app asks for another place | Quick: "a folder that is gone from the server deletes nothing here". Windows: "only a part of a library is synced" |
+| The computer stops in the middle of a download | A download has a name of its own until it is complete and matches its ID, and only then takes its place in one step | Quick: "downloads that were cut short…", "a download that arrives damaged…". Windows: "ending the app at any moment loses nothing" |
+| A file changes, or a program has it open, just when a new version is to take its place | The app keeps every program from writing, checks that it still is the old file, and replaces it then | Quick: "a file that changes just before a new version arrives is kept". Windows: "nothing is put over a file that changed or is open" |
+| A program saves while the file is being sent, and Windows refuses because the file is open | The file is open only for the moment in which a portion is read. **Found by a Windows check:** before, saving by putting a new file in the old one's place failed for as long as the upload took, in drives too | Windows: "programs can save in every way while a file is being sent" |
+| A program writes to a file it keeps open. Windows lists its old size and date until it is closed | The file itself is asked whenever Windows reports a change to it. **Found by a Windows check** | Windows: "what a program writes to a file it keeps open is sent" |
+| A link in the folder leads elsewhere, such as My Music in Documents, and the server has a real folder of that name | Nothing is read, written or deleted through a link | Quick: "nothing is put into the folder that a link leads to". Windows: "links are seen and never followed", "links and drives in it are left alone" |
+| OneDrive, the official Seafile program or a drive of this app already has the folder. Two programs undo each other's changes | Such a folder is refused when it is chosen, and one that lies inside a synced folder is left out | Quick: `ChoiceTests`. Windows: "unfit folders are not offered", "links and drives in it are left alone" |
+| Someone chooses a folder of Windows, the whole disk or the whole user folder | Refused | The same |
+| The disk is full | Downloads stop with 100 MB free, and nothing is replaced by part of a file | Quick: "a full disk stops downloads and damages nothing" |
+| The app is uninstalled, signed out, or told to stop syncing the folder | The folder is never touched. Only the marks that protect files other people have locked are taken off | Windows: "one that is not synced any more stays as it is" |
+| A file belongs in a folder that someone made here at the same moment under the file's own name | One of them gets another name for a moment. **Found by the random search:** before, both waited for each other for good | Quick: "a file moved to where someone made a folder and put it in ends up there" |
+
 ## Known and accepted
+
+- **A file in a synced folder that also has a name in another folder** (a hard link), changed under that other name. Windows does not say that it changed here, so it is sent when it is next touched here. A new version from the server never replaces it unseen.
+- **After the app lost what it remembered,** for example because its data was deleted, a file in a synced folder that is older than the server's cannot be told from one that was changed here. Both are kept.
+- **Read-only marks on files that others have locked** stay in a synced folder if the app is uninstalled without signing out first. They can be taken off in the file's properties.
 
 - **Ransomware** changes files like any other program, and the changes are sent. The library's history on the server has the versions from before.
 - **A file changed in the same moment in which it is sent,** by a program that also sets its old date again and keeps its size, on a disk without a change journal. Drives need NTFS, which has one unless someone turned it off.

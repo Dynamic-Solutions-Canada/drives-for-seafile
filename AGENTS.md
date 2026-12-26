@@ -1,6 +1,6 @@
 # Drives for Seafile: Agent Instructions
 
-Drives for Seafile is a WinUI 3 tray app that shows Seafile libraries as drives in File Explorer, and will also sync ordinary folders. It is meant to replace the two official Windows programs. The name is a working name until one is reserved in the Store. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing anything: it has the parts, the rules that protect files, the decisions and the plan.
+Drives for Seafile is a WinUI 3 tray app that shows Seafile libraries as drives in File Explorer, and syncs ordinary folders. It is meant to replace the two official Windows programs. The name is a working name until one is reserved in the Store. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing anything: it has the parts, the rules that protect files, the decisions and the plan.
 
 ## Standards
 
@@ -22,6 +22,9 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | What is remembered between runs | `SeafileSync/Local/StateDatabase.cs` |
 | Reading and sending files in parts | `SeafileSync/Contents/` |
 | One account's drives: when to check, what to show | `CloudDrives/AccountDrives.cs` |
+| Syncing ordinary folders: recognising files, downloads, what may be chosen | `SeafileSync/Folders/`, `SeafileSync/Sync/PairedFolder.cs`; what to leave out in `Local/IgnoreRules.cs` |
+| The same on Windows: the folders of an account, the disk | `CloudDrives/SyncedFolder.cs`, `SyncedFolderSet.cs`, `FolderPlace.cs`, `WindowsDisk.cs`, `FileHandles.cs`, `BriefFile.cs`, `ItemKinds.cs` |
+| What libraries in drives and synced folders have in common: rounds, locks, notices | `CloudDrives/SyncedPlace.cs`; which libraries are gone in `GoneLibraries.cs` |
 | One drive and its libraries, new libraries, renamed ones | `CloudDrives/MountedDrive.cs`, `LibrarySet.cs`, `LibraryFolder.cs` |
 | Taking drives and libraries away without losing files | `CloudDrives/DriveRemoval.cs`, `LeftBehind.cs`; what the app asks first in `DrivesForSeafile/Controls/RemovalDialog.cs` |
 | Where drives are kept, and folders that are in the way | `CloudDrives/DrivePlace.cs` |
@@ -36,6 +39,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | The host window: tray icon, exit, first start | `DrivesForSeafile/MainWindow.xaml.cs` |
 | Accounts in the app, and where they are kept | `DrivesForSeafile/Services/` |
 | Windows, pages, the sign-in form, the tray popup | `DrivesForSeafile/SettingsWindow.xaml(.cs)`, `Pages/`, `Controls/`, `Windows/` |
+| Choosing folders to sync, and questions about them | `DrivesForSeafile/Pages/FoldersPage.xaml(.cs)`, `Controls/SyncFolderDialog.cs`, `CloudFolderList.cs`, `QuestionBar.cs` |
 | Interface texts | `DrivesForSeafile/Localization/Catalogs/en-US.json`; words for accounts and errors are chosen in `Services/AccountText.cs` |
 
 ## Conventions and gotchas
@@ -48,12 +52,16 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 - **Windows refuses to drop the contents of a file marked "always keep",** and setting a placeholder's attributes clears that mark. `OpenedItem.Replace` handles both.
 - **Windows' "in sync" mark is not proof that a file is unchanged, nor its absence that it changed.** Renaming clears it, and a program that has the file open can write after it was set. Only mark a file while nobody else can write to it, and ask `OpenedItem.IsUnchanged`.
 - **While Windows waits for an answer about a move or deletion, it keeps everyone else away from that item.** Opening, listing or filling it before answering waits forever. Answer first and do the work afterwards, as `MountedDrive.FinishMoveAsync` does.
+- **Windows' list of a folder can be old.** It has the old size and date of a file that a program has open, and of one that was changed under another of its names. Ask the file itself (`WindowsDisk.Find`) before believing that it is unchanged.
+- **Never keep a person's file open longer than one read.** Windows refuses programs that save by replacing it meanwhile. `BriefFile` is for that.
+- **A `FolderPair` never changes.** Syncing a folder with another place, or another folder in its place, is a new pair with a new ID, so that both sides are compared afresh.
 - **Windows takes one answer per question about a folder.** It has to hold every item, also when there are thousands.
 - **What this app does itself raises none of Windows' questions,** so moving a folder with online files out of a drive from inside the app leaves files nobody can open.
 - **Registering a drive fails now and then for no reason;** `SyncRoots` tries again. A drive can only be registered by an installed package, never by a program started from a folder.
 - **Explorer's menu has one entry for the app, "Seafile", and the commands are under it** (`CloudDrives/Explorer/CommandGroup.cs`). If the package manifest named several, Windows would put them under the app's name. The class IDs of that entry and of the maker of pictures are in three places: the manifest twice, and the code. The Windows tests have a manifest of their own. Windows waits for its answers while the menu opens, so they come from memory and never from the server.
 - **Taking a drive away deletes everything in it that is not downloaded.** Never do it because something is missing from an answer.
 - **`AccountService` belongs to the interface's thread.** `AccountDrives` does its work on its own and raises `Changed` from any thread.
+- **The app's name shows only in the Store, the list of apps and the settings window.** Everything else says "Seafile": use `AboutContent.ShownName`.
 - Drive labels are "Seafile" and "Seafile - <department>", never with the person's, the server's or the app's name.
 - The kit's [Gotchas](external/winui-app-kit/README.md#gotchas) apply here and are not repeated.
 
@@ -61,7 +69,6 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 
 [docs/development.md](docs/development.md) lists every command, what it proves and when to run it. The everyday ones are `npm run validate`, `npm run verify:desktop`, `npm run test:live` and `npm run test:live:windows`.
 
-- **The app's name shows only in the Store, the list of apps and the settings window.** Everything else says "Seafile": use `AboutContent.ShownName`.
 ## Guidance map
 
 | Document | Read when | Governs |

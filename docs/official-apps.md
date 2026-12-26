@@ -64,15 +64,14 @@ Known from the official programs and not tried here, or not solved.
 
 ## What they have and this app does not
 
-Built since this list was made: share links, older versions of a file, pictures without downloading, pausing, and a list of what waits to be sent.
+Built since this list was made: share links, older versions of a file, pictures without downloading, pausing, a list of what waits to be sent, syncing ordinary folders, and leaving out what `seafile-ignore.txt` says in those.
 
 "Most wanted" means that their users ask for it, whether they have it or not.
 
 | Feature | Who has it | Suggestion |
 | --- | --- | --- |
-| Syncing ordinary folders | sync client | **Next.** Already agreed |
-| Files and folders to leave out, such as `node_modules` | sync client, with `seafile-ignore.txt` in the library. Most wanted for SeaDrive | With synced folders. Read the same file, so that both programs leave out the same |
-| Who has locked a file | sync client | In Explorer's Status column |
+| Files and folders to leave out of drives, such as `node_modules` | Most wanted for SeaDrive | Later. Synced folders do it already |
+| Who has locked a file | sync client | **Next.** In Explorer's Status column |
 | Push connection: news from the server at once instead of every 30 seconds | both, when the server offers it | Later: also makes locks show up at once |
 | Search on the server | both, on Professional servers | Later |
 | Speed limits | both | Later, if someone needs it |

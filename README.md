@@ -5,12 +5,12 @@
 <h1 align="center">Drives for Seafile</h1>
 
 <p align="center">
-  Your Seafile libraries as drives in File Explorer.
+  Your Seafile libraries as drives in File Explorer, and your folders in sync.
 </p>
 
 Seafile has two Windows programs: one that shows libraries as a drive, and one that keeps folders on the PC in sync. Drives for Seafile is being made to replace both with one app and a tidier layout.
 
-**Early development.** Drives work, for reading and for changing files. It has only been used with test servers so far, and there is no release.
+**Early development.** Drives and synced folders work. It has only been used with test servers so far, and there is no release.
 
 ## Features
 
@@ -18,6 +18,7 @@ Seafile has two Windows programs: one that shows libraries as a drive, and one t
 - **A drive for each department or group:** turn on the ones you want, such as "Seafile - Family". The rest stay out of the way.
 - **Files download when you open them:** a large library appears at once and takes no space. Mark a file or folder "Always keep on this device" to have it offline.
 - **Changes go both ways:** save, rename, move or delete in Explorer, and the server follows within seconds. A file changed in two places is kept twice, and deleting very many files at once waits for your answer.
+- **Sync the folders you already have:** Documents, Desktop, Pictures, or any other folder on the PC, each with a library or a folder of your choice. They stay where they are, and several PCs can share them.
 - **Nobody works in the same document at once:** opening a Word, Excel or PowerPoint file locks it for everyone else until you close it and your changes are on the server. Lock and unlock any file from its menu in Explorer. This needs a server with Seafile Professional.
 - **Share from Explorer:** right-click a file, folder or library for a link that anyone can open, with a password or an end date if you like. Older versions and the page on the website are in the same menu.
 - **See your photos before downloading them:** Explorer shows pictures of files that are only online.
@@ -27,7 +28,7 @@ Seafile has two Windows programs: one that shows libraries as a drive, and one t
 - **Several accounts:** each with its own drives.
 - **Tells you what is wrong:** the tray icon shows when a server can't be reached or wants you to sign in again.
 
-Next come synced folders, such as Documents and Desktop. [ARCHITECTURE.md](ARCHITECTURE.md) has the plan.
+[ARCHITECTURE.md](ARCHITECTURE.md) has the plan.
 
 ## Requirements
 

@@ -2,7 +2,7 @@
 
 Drives for Seafile shows the libraries of a Seafile server as drives in File Explorer. It is meant to replace both official Windows programs: SeaDrive, whose files download when they are opened, and the sync client, which keeps ordinary folders on the PC the same as folders on the server.
 
-**What works today:** drives, for reading and changing files, file locks, share links, pictures of online files, a list of what is not sent yet, pausing, and choosing where drives are kept and how they are removed. Synced folders are the next step; see [What comes next](#what-comes-next).
+**What works today:** drives and synced folders, for reading and changing files, file locks, share links, pictures of online files, a list of what is not sent yet, pausing, and choosing where drives are kept and how they are removed.
 
 ## Parts
 
@@ -14,7 +14,7 @@ Drives for Seafile shows the libraries of a Seafile server as drives in File Exp
 | `DrivesForSeafileMSIX/` | The package's manifest and images | |
 | `external/` | The shared WinUI App Kit and "Our other apps" page, as submodules | |
 
-Each part knows only the ones above it. `SeafileSync` reaches the PC's folders through `ILocalFolder`, which `CloudDrives` implements with placeholders and the tests with a pretend folder.
+Each part knows only the ones above it. `SeafileSync` reaches the PC's folders through `ILocalFolder`. `CloudDrives` implements it with placeholders, for drives, and the tests with a pretend folder. `OrdinaryFolder` implements it for synced folders, and needs only an `IDisk`, which is `WindowsDisk` in the app.
 
 One process does everything. Windows needs it running to open a file that is not downloaded, so it starts with Windows and closing its window leaves it in the tray.
 
@@ -23,6 +23,19 @@ One process does everything. Windows needs it running to open a file that is not
 1. `AccountDrives` owns one account. It asks which libraries there are, sorts them into drives with `DriveLayout`, and shows each drive that is turned on as a `MountedDrive`.
 2. A `MountedDrive` is one entry in Explorer's sidebar, with a folder for each library. A folder's contents are fetched when it is first opened, so a large library appears at once.
 3. When a program opens a file, Windows asks `DriveConnection` for the part it wants. `FileReader` works out which blocks hold it, downloads those, checks each against its ID and hands them over. `BlockCache` shares blocks between readers.
+
+## How a synced folder works
+
+A synced folder is an ordinary folder of the person's, such as Documents, that is kept the same as a library or a folder in one (`FolderPair`). All of its files are really there, and it stays where it is.
+
+- **The rounds are the same as for a drive** (`LibrarySync`). `SyncedFolder` runs them, as `LibraryFolder` does for a library in a drive; what both share is in `SyncedPlace`.
+- **Items are recognised by the disk's own numbers** (`LocalRecords`), because nothing may be added to the person's files. That is why the disk has to be NTFS.
+- **Files are downloaded first and then put in place** (`FileDownloads`). A download is a hidden file beside its place whose name starts with `~seafile-`. The round after it arrived puts it there in one step.
+- **A synced folder shows only its part of the library.** `PairedFolder` translates the paths, and what is around it on the server is never touched.
+- **Files are left out as the library says,** in `seafile-ignore.txt` at its top, the same file that the official program reads (`IgnoreRules`).
+- **What is fit to be synced** is decided in `FolderChoice`, and `FolderPlace` finds out on Windows. Desktop, Documents, Pictures, Videos and Music are suggested; any other folder can be added.
+- **Two PCs that sync their Documents with the same library** have the same Documents.
+- Explorer's menu has no "Seafile" entry in synced folders. Windows offers that only in drives.
 
 ## Keeping both sides the same
 
@@ -78,13 +91,16 @@ Only servers of the Professional edition have them. `RulesWatch` asks every 30 s
 - **What moved to another library stays in the old one until the new one has it.**
 - **Something that cannot be shown is not something that was deleted.** Names Windows cannot hold are left out in one place, `FolderView`, and listed as hidden.
 - **An error is never an empty folder.** While the server cannot be reached, opening a folder that was never listed fails instead of showing nothing. Some programs hide that error and show it as empty.
+- **A synced folder belongs to the person.** No uninstall, sign-out or removal of drives deletes anything in it. A round that would empty it, or the server's side of it, stops and asks however few files there are, and so does one that would delete more than 500 on either side.
+- **The same folder is never synced by two programs at once.** One that OneDrive, the official Seafile program or this app has already is refused.
+- **Links are never followed,** never sent, and never reported as errors. A server folder with the same name is never written through one.
 - **`desktop.ini`, `Thumbs.db` and `.DS_Store` stay out,** because every computer writes its own.
 
 ## How problems are shown
 
 - **A temporary problem is a state, not an alert.** The server being unreachable, a file being open in another program and a full connection show in the tray icon and on the Drives page, and nowhere else. No notification, no window.
 - **A problem clears itself.** What is shown is always worked out from the latest attempt, never kept in a list that someone has to open or dismiss. When the next attempt works, the problem is gone everywhere at once.
-- **An alert means a decision is needed:** signing in again, or approving a large deletion.
+- **An alert means a decision is needed:** signing in again, approving a large deletion, or a synced folder that is missing or lost its place on the server.
 
 A new kind of problem has to be sorted into one of these two before it is shown.
 
@@ -94,9 +110,11 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | --- | --- |
 | Own libraries at the top of the main drive; departments and groups each a drive of their own, off until turned on | The official layout puts everything two levels down, under "My Libraries" and "Shared with groups" |
 | Drives are named "Seafile" and "Seafile - <department>", without the person's or the server's name | The names should be short. A second account gets a word of its own, "Seafile (work)", or the drives could not be told apart |
+| The app's own name is only in the Store, the list of apps and the settings window. Explorer's menu, the tray, messages and folders say "Seafile" | People think of what they use, not of the program that shows it |
 | A library is always a folder inside a drive, even when a department has only one | The department's drive does not change shape when it gets a second library |
 | Sidebar entries, not drive letters | Windows gives letters only to disks and network drives, and there are few to go around |
 | Synced folders are kept in place with everything downloaded, and are apart from drives | Programs that work in Documents or on the Desktop expect ordinary files |
+| Desktop, Documents, Pictures, Videos and Music are suggested, and any folder can be synced with any library or folder in one | The usual ones take one click, and nobody is limited to them |
 | Portable code apart from Windows code | The rules about files are the part that must not go wrong, and this way each has a test that runs in seconds |
 | Seafile's own sync code is not used | It is under the GPL and this app is not. [docs/protocol.md](docs/protocol.md) describes what was learned about the requests |
 
@@ -107,10 +125,9 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Looking for changes on the server | every 30 seconds | A change there shows up that much later at most |
 | Sending changes made here | after 2 seconds of quiet, 10 at most | |
 | Space on the disk that downloads leave free | 100 MB | An online file that does not fit is refused, and the Drives page says why until there is room |
-| Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back. The tray icon and the Drives page ask |
+| Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back. The tray icon and the page of the drive or folder ask. In a synced folder this counts for deletions on the server too, and for emptying it with any number of files |
 | A deletion that is still going on | until nothing is deleted for 1.5 seconds, at most 1 minute | That library's other changes wait too |
 | Files open in a program | sent up to 64 MB, once unchanged for 10 seconds | Larger ones are sent when they are closed |
-| The app's own name is only in the Store, the list of apps and the settings window. Explorer's menu, the tray, messages and folders say "Seafile" | People think of what they use, not of the program that shows it |
 | One save | 200 files or 256 MB | The rest follows in the next one, so that a large upload shows up bit by bit |
 | Files sent side by side | 6 in each library, those over 1 MB one at a time | |
 | Libraries synced side by side | 3 | One large upload does not hold up the others |
@@ -133,6 +150,10 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | No answer in the middle of a download | 60 seconds | The program that opened the file gets an error and can try again |
 | Listing a folder | 50 seconds | The same. Windows itself gives up after 60 |
 | Files downloading at once for "always keep on this device" | 3 | |
+| Files downloading at once into a synced folder | 4, those of 8 MB or more one at a time | |
+| A file that could not be downloaded into a synced folder | tried again after 10 minutes, or at once from the tray menu | It is counted as waiting |
+| Folders that can be synced | on an NTFS disk that stays in the PC; not a whole disk, the whole user folder, folders of Windows or programs, or one that a cloud program has | The app says why, and lets another be chosen |
+| `seafile-ignore.txt` | read up to 256 KB | A longer one is not used, and nothing is left out |
 | Downloaded blocks kept in memory | 64 MB | |
 
 There is no limit on the disk space that opened files use. Windows can free it from files that have not been used for a while, except those marked "always keep on this device".
@@ -144,10 +165,11 @@ Files and folders that are only online do not go to the recycle bin when they ar
 | Place | What | When it goes away |
 | --- | --- | --- |
 | `%AppData%\DrivesForSeafile\settings.json` | Settings: language, theme, window position, until when syncing is paused | With the app |
-| `%AppData%\DrivesForSeafile\protected-accounts.dat` | Accounts: server, name, sign-in token, which drives are on. Encrypted for the Windows user. The password is never kept | With the app |
+| `%AppData%\DrivesForSeafile\protected-accounts.dat` | Accounts: server, name, sign-in token, which drives are on, which folders are synced. Encrypted for the Windows user. The password is never kept | With the app |
 | `%AppData%\DrivesForSeafile\state-<account>.db` | The synced tree of every library, folder listings, and library tokens, the last encrypted for the Windows user | When signing out, and with the app |
 | `%AppData%\DrivesForSeafile\logs*` | Logs. Never a password or token; the details of an error can name a file | With the app |
-| `%UserProfile%\DrivesForSeafile\<drive>\`, or the same in a folder that the person chose | The drives' files. Those not downloaded take no space | When the drive is turned off or signed out of, except files that never reached the server. Uninstalling removes what was not downloaded and Windows leaves the rest |
+| `%UserProfile%\Seafile Drives\<drive>\`, or the same in a folder that the person chose | The drives' files. Those not downloaded take no space | When the drive is turned off or signed out of, except files that never reached the server. Uninstalling removes what was not downloaded and Windows leaves the rest |
+| Synced folders, wherever the person has them | The person's own files, and a hidden `~seafile-*.tmp` for each one that is being downloaded | Never by this app. Downloads that were cut short go at the next start |
 
 Windows redirects `%AppData%` for a packaged app to a folder of the package's own. The app writes nothing anywhere else.
 
@@ -159,12 +181,5 @@ How drives are placed and taken away:
 
 ## What comes next
 
-1. **Synced folders:** any folder on the PC with a library or a folder in one. Documents, Pictures, Videos and Desktop stay where they are. Files and folders to leave out come with it.
-2. **Who has locked a file,** in Explorer's Status column.
-
-These rules are settled for synced folders:
-
-- No uninstall, sign-out or removal of drives deletes anything in a synced folder.
-- A sync that would empty a synced folder stops and asks, however few files are in it.
-- Folders that only point elsewhere, such as the hidden My Music, My Pictures and My Videos that Windows keeps in Documents, are never followed, never sent, and never reported as errors. A server folder with the same name is never written through one.
-- The same PC folder is never synced by two programs at once.
+1. **Who has locked a file,** in Explorer's Status column.
+2. **Seafile's menu in synced folders,** if it is wanted there. Windows' way for that has the app asked at every right-click anywhere on the PC.
