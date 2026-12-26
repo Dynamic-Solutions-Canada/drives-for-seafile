@@ -52,6 +52,8 @@ internal static class SyncTests
         ("a refusal nobody announced holds nothing else up", LearnsFromRefusal),
         ("links are not followed, sent or taken for deletions", LeavesLinksAlone),
         ("temporary files and those of one computer stay here", LeavesOutTemporaryFiles),
+        ("files that end in .tmp are only sent when someone asked for them", SendsTemporaryFilesWhenAsked),
+        ("a .tmp file that was never sent stays when its folder is deleted on the server", KeepsFolderWithTemporaryFile),
         ("a file whose name cannot be sent outlives its folder", KeepsUnsendableFile),
         ("names that cannot be shown here are not lost", KeepsHiddenNames),
         ("losing the connection just after saving does no harm", SurvivesLostAnswer),
@@ -686,7 +688,7 @@ internal static class SyncTests
         pc.Folder.Delete("Many");
         pc.Folder.Write("new.txt", "n");
         SyncResult result = await pc.SyncAsync();
-        Harness.Equal(LibrarySync.MostDeletions + 1, result.HeldDeletions, "deletions held");
+        Harness.Equal(Computer.CountedDeletions(LibrarySync.MostDeletions + 1, of: LibrarySync.MostDeletions + 1), result.HeldDeletions, "deletions held");
         return pc;
     }
 
@@ -826,6 +828,44 @@ internal static class SyncTests
         pc.Server.Edit(all => new[] { "F", "F/Report.docx" }.ToList().ForEach(path => all.Remove(path)));
         await pc.SyncAsync();
         Harness.Check(pc.Server.Contents.Count == 0 && !pc.Folder.Exists("F"), "the folder to be gone with what was left in it");
+    }
+
+    private static async Task SendsTemporaryFilesWhenAsked()
+    {
+        using Computer pc = new();
+        pc.Server.Edit(all => all["F/theirs.tmp"] = "t");
+        await pc.OpenAllAsync();
+        pc.Folder.Write("F/mine.TMP", "m");
+        pc.Folder.Write("~WRD0001.tmp", "always left out");
+        pc.Folder.Replace("F/theirs.tmp", "t2");
+        Harness.Check((await pc.SyncAsync()).IsComplete, "nothing left waiting");
+        Harness.Same(["F = folder", "F/theirs.tmp = t2"], pc.Server.Shown, "the server, which goes on with what it has");
+
+        // Another choice counts at once, without anything having changed in the folder.
+        pc.Sync.Choices = new SyncChoices(SendsTemporaryFiles: true);
+        Harness.Check(pc.Sync.HasWork, "a round to be due");
+        await pc.Sync.RunAsync();
+        Harness.Same(["F = folder", "F/mine.TMP = m", "F/theirs.tmp = t2"], pc.Server.Shown, "the server once they are asked for");
+
+        // Taken back, it deletes nothing that is there by now.
+        pc.Sync.Choices = new SyncChoices();
+        pc.Folder.Write("F/mine.TMP", "m2");
+        pc.Folder.Write("F/late.tmp", "l");
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Same(["F = folder", "F/mine.TMP = m2", "F/theirs.tmp = t2"], pc.Server.Shown, "the server after that");
+    }
+
+    private static async Task KeepsFolderWithTemporaryFile()
+    {
+        using Computer pc = new();
+        pc.Server.Edit(all => all["F/Report.docx"] = "r");
+        await pc.OpenAllAsync();
+        pc.Folder.Write("F/export.tmp", "of a program that is still running");
+        await pc.SyncAsync();
+        pc.Server.Edit(all => new[] { "F", "F/Report.docx" }.ToList().ForEach(path => all.Remove(path)));
+        await pc.SyncAsync();
+        Harness.Check(pc.Folder.Exists("F/export.tmp") && !pc.Folder.Exists("F/Report.docx"), "only what was never sent to stay");
+        Harness.Check(!pc.Server.Contents.ContainsKey("F/export.tmp"), "it not to be sent");
     }
 
     private static async Task KeepsUnsendableFile()

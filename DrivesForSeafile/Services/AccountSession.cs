@@ -36,7 +36,8 @@ public sealed class AccountSession : IAsyncDisposable
     /// <param name="store">Where changes to it are saved.</param>
     /// <param name="device">This computer.</param>
     /// <param name="pausedUntil">Until when syncing is paused, or null.</param>
-    public AccountSession(SavedAccount saved, AccountStore store, Device device, DateTimeOffset? pausedUntil)
+    /// <param name="preferences">What the person chose about syncing.</param>
+    public AccountSession(SavedAccount saved, AccountStore store, Device device, DateTimeOffset? pausedUntil, SyncPreferences preferences)
     {
         Saved = saved;
         _store = store;
@@ -56,6 +57,7 @@ public sealed class AccountSession : IAsyncDisposable
             IsOn = IsOn,
             Folders = () => [.. saved.Folders.Select(PairOf)],
             PausedUntil = pausedUntil,
+            Preferences = preferences,
         });
         _drives.Changed += () => Changed?.Invoke();
     }
@@ -192,6 +194,9 @@ public sealed class AccountSession : IAsyncDisposable
 
     /// <inheritdoc cref="AccountDrives.PauseUntil"/>
     public void PauseUntil(DateTimeOffset? until) => _drives.PauseUntil(until);
+
+    /// <summary>Follows another choice about syncing at once.</summary>
+    public void Prefer(SyncPreferences preferences) => _drives.Preferences = preferences;
 
     /// <inheritdoc cref="AccountDrives.FindUnsentAsync"/>
     public Task<IReadOnlyList<UnsentFile>> FindUnsentAsync() => _drives.FindUnsentAsync();

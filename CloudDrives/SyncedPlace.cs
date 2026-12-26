@@ -137,6 +137,20 @@ internal abstract class SyncedPlace : IDisposable
         set => _sync.Rules = value;
     }
 
+    /// <summary>What the person chose about files that are left out otherwise. Another choice has the next round look everywhere.</summary>
+    public SyncChoices Choices
+    {
+        get => _sync.Choices;
+        set
+        {
+            if (value != _sync.Choices)
+            {
+                _sync.Choices = value;
+                _isNoticed = true;
+            }
+        }
+    }
+
     /// <summary>Notes that a program made or deleted a file that says who has a document open.</summary>
     /// <param name="relative">The file, with forward slashes.</param>
     /// <param name="isGone">Whether it was deleted.</param>

@@ -7,6 +7,9 @@ namespace SeafileSync.Tests;
 /// <summary>What can only happen to an ordinary folder, such as Documents, which was there before the app and stays after it.</summary>
 internal static class OrdinaryFolderTests
 {
+    /// <summary>What a game puts on the desktop.</summary>
+    private const string GameAddress = "[InternetShortcut]\nURL=steam://rungameid/10";
+
     /// <summary>For a folder that is synced with a whole library or with a part of one.</summary>
     public static (string Name, Func<Task> Body)[] All { get; } =
     [
@@ -18,6 +21,9 @@ internal static class OrdinaryFolderTests
         ("held deletions of the server can be taken back", KeepsWhatServerDeleted),
         ("a folder emptied on the server is not emptied here without asking", AsksBeforeEmptyingHere),
         ("a folder emptied here does not empty the server without asking", AsksBeforeEmptyingThere),
+        ("deleting more than half of a folder here waits until someone agrees", AsksBeforeDeletingMostThere),
+        ("deleting more than half of a folder in small steps waits as well", AsksBeforeDeletingMostInSteps),
+        ("more than half of a folder deleted on the server stays here until someone agrees", AsksBeforeDeletingMostHere),
         ("a folder that is missing deletes nothing, and goes on once it is back", StopsWhileMissing),
         ("a folder that the system replaces by another while it is synced deletes nothing on the server", StopsWhenMovedByTheSystem),
         ("another folder in the place of the one that was chosen is left alone", LeavesReplacedFolder),
@@ -30,6 +36,9 @@ internal static class OrdinaryFolderTests
         ("a locked file stays protected when a new version arrives", ProtectsNewVersion),
         ("a file moved to where someone made a folder and put it in ends up there", GoesIntoFolderInItsPlace),
         ("a file that the list leaves out, but that the server has, survives being saved", KeepsSyncingIgnoredFile),
+        ("shortcuts to programs stay on the desktop they are on until someone asks for them", LeavesOutProgramShortcuts),
+        ("what another sync program keeps in the folder for itself is not sent", LeavesOutOtherPrograms),
+        ("shortcuts to programs are sent from any other folder", SendsShortcutsElsewhere),
         ("a list of what to leave out that is edited here counts at once", FollowsEditedList),
         ("a large folder that both sides have already is joined in one go", JoinsManyAtOnce),
         ("a new name or date sends no contents", SendsNoContentsForNames),
@@ -56,6 +65,59 @@ internal static class OrdinaryFolderTests
         await pc.SyncUntilCompleteAsync([]);
         Harness.Equal("changed", pc.Server.Contents["old.iso"], "the file on the server");
         Harness.Equal("h2", pc.Server.Contents["F/half.part"], "a file that would not be sent because of its name");
+    }
+
+    private static async Task LeavesOutProgramShortcuts()
+    {
+        using Computer pc = new(usualFolder: "DesktopDirectory");
+        pc.Server.Edit(all => (all["Old.url"], all["F/a.txt"]) = (GameAddress, "a"));
+        await pc.OpenAllAsync();
+        pc.Folder.Write("Game.url", GameAddress);
+        pc.Folder.Write("F/Game.url", GameAddress);
+        pc.Folder.Write("News.url", "[InternetShortcut]\nURL=https://example.com/");
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Same(["F", "F/a.txt", "News.url", "Old.url"], pc.Server.Contents.Keys, "the server");
+        Harness.Same([], await pc.Sync.FindUnsentAsync(TimeSpan.FromSeconds(5)), "what is said to wait");
+
+        // Another computer sends one of the same name. Neither replaces the other.
+        pc.Server.Edit(all => all["Game.url"] = "theirs");
+        await pc.SyncAsync();
+        Harness.Equal(GameAddress, pc.Folder.Files["Game.url"].Contents, "the shortcut here");
+        Harness.Equal("theirs", pc.Server.Contents["Game.url"], "the shortcut there");
+        pc.Server.Edit(all => all.Remove("Game.url"));
+        await pc.SyncAsync();
+        Harness.Equal(GameAddress, pc.Folder.Files["Game.url"].Contents, "the shortcut here after that");
+
+        // One that leads to something else by now is like any other file.
+        pc.Folder.Write("F/Game.url", "[InternetShortcut]\nURL=https://example.com/game");
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Check(pc.Server.Contents.ContainsKey("F/Game.url") && !pc.Server.Contents.ContainsKey("Game.url"), "only the changed one to be sent");
+
+        pc.Sync.Choices = new SyncChoices(SendsProgramShortcuts: true);
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Check(pc.Server.Contents.ContainsKey("Game.url"), "it to be sent once someone asked for it");
+        await pc.CheckSameAsync();
+    }
+
+    private static async Task LeavesOutOtherPrograms()
+    {
+        using Computer pc = new();
+        await pc.OpenAllAsync();
+        pc.Folder.MakeFolder(".stfolder");
+        pc.Folder.Write(".stfolder/syncthing-folder-1.txt", "s");
+        pc.Folder.Write(".sync_1a2b3c.db", "n");
+        pc.Folder.Write("a.txt", "a");
+        Harness.Check((await pc.SyncAsync()).IsComplete, "nothing left waiting");
+        Harness.Same(["a.txt = a"], pc.Server.Shown, "the server");
+    }
+
+    private static async Task SendsShortcutsElsewhere()
+    {
+        using Computer pc = new(usualFolder: "MyDocuments");
+        await pc.OpenAllAsync();
+        pc.Folder.Write("Game.url", GameAddress);
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Same([$"Game.url = {GameAddress}"], pc.Server.Shown, "the server");
     }
 
     /// <summary>What is added to the list here counts at once, and what is taken out of it once the server has the new list.</summary>
@@ -309,6 +371,75 @@ internal static class OrdinaryFolderTests
         await pc.CheckSameAsync();
         Harness.Same(["F = folder", "F/a.txt = a", "G = folder", "b.txt = b", "new.txt = n"], pc.Folder.Shown, "this computer");
     }
+
+    private static async Task AsksBeforeDeletingMostThere()
+    {
+        // Up to half goes without a question, and so do 19 files out of a folder that hardly has more.
+        await DeletesAsync(of: 40, delete: 20, isAsked: false);
+        await DeletesAsync(of: 40, delete: 21, isAsked: true);
+        await DeletesAsync(of: 22, delete: 19, isAsked: false);
+        await DeletesAsync(of: 22, delete: 20, isAsked: true);
+
+        static async Task DeletesAsync(int of, int delete, bool isAsked)
+        {
+            using Computer pc = await WithNumberedFilesAsync(of);
+            DeleteNumbered(pc, 0, delete);
+            SyncResult result = await RoundsAsync(pc);
+            Harness.Equal(isAsked, result.HeldDeletions > 0, $"whether deleting {delete} of {of} files is asked about");
+            Harness.Equal(isAsked ? of : of - delete, pc.Server.Contents.Count, "files on the server then");
+
+            if (isAsked)
+            {
+                pc.Sync.AllowDeletions();
+                await RoundsAsync(pc);
+                Harness.Equal(of - delete, pc.Server.Contents.Count, "files on the server once someone agreed");
+            }
+        }
+    }
+
+    /// <summary>What was deleted a moment ago counts too, and what was deleted long ago does not.</summary>
+    private static async Task AsksBeforeDeletingMostInSteps()
+    {
+        using Computer pc = await WithNumberedFilesAsync(60);
+        DeleteNumbered(pc, 0, 15);
+        await RoundsAsync(pc);
+        DeleteNumbered(pc, 15, 15);
+        await RoundsAsync(pc);
+        Harness.Equal(30, pc.Server.Contents.Count, "files on the server after half of them were deleted");
+        DeleteNumbered(pc, 30, 1);
+        Harness.Equal(1, (await RoundsAsync(pc)).HeldDeletions, "deletions held once it is more than half");
+        await pc.Sync.UndoDeletionsAsync();
+        await RoundsAsync(pc);
+
+        pc.Wait(TimeSpan.FromMinutes(11));
+        DeleteNumbered(pc, 30, 15);
+        Harness.Equal(0, (await RoundsAsync(pc)).HeldDeletions, "deletions held a while later, when it is half of what is left");
+        Harness.Equal(15, pc.Server.Contents.Count, "files on the server at last");
+    }
+
+    private static async Task AsksBeforeDeletingMostHere()
+    {
+        using Computer pc = await WithNumberedFilesAsync(40);
+        pc.Server.Edit(all => Remove(all, 0, 20));
+        Harness.Equal(0, (await RoundsAsync(pc)).HeldRemovals, "deletions held when it is half");
+        Harness.Equal(20, pc.Folder.Files.Count, "files here then");
+        pc.Server.Edit(all => Remove(all, 20, 1));
+        Harness.Equal(1, (await RoundsAsync(pc)).HeldRemovals, "deletions held once it is more than half");
+        Harness.Equal(20, pc.Folder.Files.Count, "files here while someone is asked");
+        pc.Sync.AllowRemovals();
+        Harness.Check((await RoundsAsync(pc)).IsComplete, "it to be done once someone agreed");
+        await pc.CheckSameAsync();
+        Harness.Equal(19, pc.Folder.Files.Count, "files here at last");
+
+        static void Remove(SortedDictionary<string, string?> all, int first, int count) =>
+            Enumerable.Range(first, count).ToList().ForEach(i => all.Remove($"{i}.txt"));
+    }
+
+    private static Task<Computer> WithNumberedFilesAsync(int count) =>
+        WithFilesAsync([.. Enumerable.Range(0, count).Select(i => ($"{i}.txt", $"{i}"))]);
+
+    private static void DeleteNumbered(Computer pc, int first, int count) =>
+        Enumerable.Range(first, count).ToList().ForEach(i => pc.Folder.Delete($"{i}.txt"));
 
     /// <summary>As when OneDrive takes over the person's documents and moves them, at the worst moment.</summary>
     private static async Task StopsWhenMovedByTheSystem()

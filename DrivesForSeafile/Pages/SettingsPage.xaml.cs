@@ -28,12 +28,17 @@ public sealed partial class SettingsPage : Page
         LanguageRow.ChoiceChanged += identity => SettingsManager.Change(settings => settings.Language = identity);
         ThemeRow.ChoiceChanged += choice => SettingsManager.Change(settings => settings.AppTheme = choice);
 
+        Bind(MeteredSwitch, SettingsManager.Current.SyncOnMeteredConnections, (settings, isOn) => settings.SyncOnMeteredConnections = isOn);
+        Bind(ShortcutsSwitch, SettingsManager.Current.SyncProgramShortcuts, (settings, isOn) => settings.SyncProgramShortcuts = isOn);
+        Bind(TemporarySwitch, SettingsManager.Current.SyncTemporaryFiles, (settings, isOn) => settings.SyncTemporaryFiles = isOn);
+
         // Read once the page is shown, because the page can be built while the window is being created.
         Loaded += (_, _) => ResetRow.Window = SettingsWindow.Instance;
         ResetRow.ResetAsync = () =>
         {
             SettingsManager.Reset();
             _accounts.PauseUntil(null);
+            _accounts.ApplyPreferences();
             return Task.CompletedTask;
         };
         ResetRow.KeptNote = () => UiText.Get("settings.reset-kept");
@@ -43,6 +48,17 @@ public sealed partial class SettingsPage : Page
         {
             NoticeHost.Content = SettingsResetNotice.Create(notice.BackupPath);
         }
+    }
+
+    /// <summary>Has a switch show a setting about syncing, and every account follow it once the person changes it.</summary>
+    private void Bind(ToggleSwitch row, bool isOn, Action<UserSettings, bool> change)
+    {
+        row.IsOn = isOn;
+        row.Toggled += (_, _) =>
+        {
+            SettingsManager.Change(settings => change(settings, row.IsOn));
+            _accounts.ApplyPreferences();
+        };
     }
 
     private void ShowDrives()

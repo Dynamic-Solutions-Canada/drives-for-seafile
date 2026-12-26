@@ -12,6 +12,12 @@ public sealed record ChosenFolder(FolderProblem Problem, string Folder, string I
 {
     /// <summary>Which of the person's usual folders it is, or null. See <see cref="UsualFolders"/>.</summary>
     public string? UsualFolder { get; init; }
+
+    /// <summary>
+    /// The name of another program that syncs the folder, one around it or one directly in it, or null. It can be synced all
+    /// the same, once the person knows.
+    /// </summary>
+    public string? OtherProgram { get; init; }
 }
 
 /// <summary>Finds out whether a folder of this computer can be synced.</summary>
@@ -35,7 +41,11 @@ public static class FolderPlace
             string? identity = problem == FolderProblem.None ? new WindowsDisk().IdentityOf(real) : null;
             return problem == FolderProblem.None && identity is null
                 ? new ChosenFolder(FolderProblem.Missing, real, string.Empty)
-                : new ChosenFolder(problem, real, identity ?? string.Empty) { UsualFolder = UsualFolders.NameOf(real) };
+                : new ChosenFolder(problem, real, identity ?? string.Empty)
+                {
+                    UsualFolder = UsualFolders.NameOf(real),
+                    OtherProgram = problem == FolderProblem.None ? FindOtherProgram(real) : null,
+                };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
         {
@@ -79,6 +89,30 @@ public static class FolderPlace
         }
 
         return SyncRoots.IsInDrive(folder) ? FolderProblem.InCloud : MayMakeFiles(folder) ? FolderProblem.None : FolderProblem.NotAllowed;
+    }
+
+    /// <summary>Which other program syncs a folder, one around it, or one directly in it. Deeper ones take too long to look for.</summary>
+    private static string? FindOtherProgram(string folder)
+    {
+        for (string? around = folder; around is not null; around = Path.GetDirectoryName(around))
+        {
+            if (OtherSyncProgram.Find(HiddenNames(around)) is { } program)
+            {
+                return program;
+            }
+        }
+
+        EnumerationOptions onlyReal = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
+        return Directory.EnumerateDirectories(folder, "*", onlyReal)
+            .Select(inside => OtherSyncProgram.Find(HiddenNames(inside)))
+            .FirstOrDefault(program => program is not null);
+    }
+
+    /// <summary>The names in a folder that begin with a full stop, as all do by which such programs are recognised.</summary>
+    private static IEnumerable<string> HiddenNames(string folder)
+    {
+        EnumerationOptions all = new() { AttributesToSkip = 0, IgnoreInaccessible = true, MatchType = MatchType.Simple };
+        return Directory.EnumerateFileSystemEntries(folder, ".*", all).Select(path => Path.GetFileName(path));
     }
 
     /// <summary>The folders of Windows, of programs, and of what programs keep for the person.</summary>

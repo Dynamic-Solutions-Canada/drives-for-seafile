@@ -23,6 +23,12 @@ internal sealed class OrdinaryFolder(IDisk disk, FolderPair pair, LocalRecords r
     /// <summary>The files that were opened to be sent, by path, and where their checksums come from.</summary>
     private readonly ConcurrentDictionary<string, (string Stamp, Func<string?> Checksum)> _opened = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Whether this is the desktop, on which programs put shortcuts to themselves.</summary>
+    private readonly bool _isDesktop = pair.UsualFolder == nameof(Environment.SpecialFolder.DesktopDirectory);
+
+    /// <summary>What was found out about shortcuts, by stamp, so that each is read only once.</summary>
+    private readonly ConcurrentDictionary<string, bool> _shortcuts = [];
+
     /// <summary>The names in each folder of which the disk said that they changed, until the folder is read again.</summary>
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, bool>> _noticed = new(StringComparer.OrdinalIgnoreCase);
 
@@ -108,6 +114,45 @@ internal sealed class OrdinaryFolder(IDisk disk, FolderPair pair, LocalRecords r
             {
                 return false;
             }
+        }
+    }
+
+    public bool IsProgramShortcut(string path)
+    {
+        if (!_isDesktop)
+        {
+            return false;
+        }
+
+        string target = FullPath(path);
+
+        try
+        {
+            if (disk.Find(target) is not { Size: <= ProgramShortcut.LongestFile } item)
+            {
+                return false;
+            }
+
+            if (_shortcuts.TryGetValue(item.Stamp, out bool known))
+            {
+                return known;
+            }
+
+            using DiskFile? file = disk.Open(target, whileQuiet: true);
+
+            if (file is not { Item.Size: <= ProgramShortcut.LongestFile })
+            {
+                return false;
+            }
+
+            byte[] contents = new byte[file.Item.Size];
+            file.Contents.ReadExactly(contents);
+            return _shortcuts[file.Item.Stamp] = ProgramShortcut.Is(item.Name, contents);
+        }
+        catch (Exception e) when (IsExpected(e))
+        {
+            // While nobody can read it, it cannot be sent either, and is asked about again by then.
+            return false;
         }
     }
 

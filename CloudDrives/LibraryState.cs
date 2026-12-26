@@ -83,12 +83,13 @@ public sealed record LibraryState(string DriveKey, string LibraryId, string Name
 
     /// <summary>
     /// True when so many files were deleted here that the server keeps them until someone agrees. It is not known how
-    /// many, only that there are more than <see cref="SeafileSync.Sync.LibrarySync.MostDeletions"/>.
+    /// many, only that there are more than <see cref="SeafileSync.Sync.LibrarySync.MostDeletions"/>, or in a synced folder
+    /// more than half of it.
     /// </summary>
     public bool HoldsDeletions { get; init; }
 
     /// <summary>
-    /// True when so much of a synced folder was deleted on the server, or all of it, that it stays here until someone agrees.
+    /// True when so much of a synced folder was deleted on the server that it stays here until someone agrees.
     /// </summary>
     public bool HoldsRemovals { get; init; }
 

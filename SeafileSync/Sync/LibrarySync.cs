@@ -50,6 +50,12 @@ public sealed class LibrarySync : IDisposable
     public const int MostDeletions = 500;
 
     /// <summary>
+    /// How many files may be deleted from an ordinary folder within ten minutes although they are more than half of what is
+    /// in it. One more, and someone has to agree. Without this, tidying up a folder with a handful of files would ask.
+    /// </summary>
+    public const int FewDeletions = 19;
+
+    /// <summary>
     /// How often to look through the whole folder although nothing was reported. It finds what Windows failed to report,
     /// which would otherwise stay unsent until the next start.
     /// </summary>
@@ -120,6 +126,8 @@ public sealed class LibrarySync : IDisposable
     /// <summary>Whether it was read since the start. The first round looks everywhere in any case.</summary>
     private bool _isListKnown;
 
+    private volatile SyncChoices _choices = new();
+
     private volatile ChangeRules _rules = ChangeRules.None;
 
     /// <summary>What the last round went by, which includes what the server refused without having named a rule.</summary>
@@ -161,13 +169,13 @@ public sealed class LibrarySync : IDisposable
         _isUnfinished = _synced.RootId is SyncedTree.Incomplete;
         _tree = new LibraryTree(client, state);
         _uploads = new FileUploads(client, local, new KnownContents(client, _tree, _synced), _clock);
-        _deletions = new DeletionGuard(_clock, _synced, ItemMark.DeletionHeld);
+        _deletions = new DeletionGuard(_clock, _synced, ItemMark.DeletionHeld, asksForMost: paired is not null);
         _paired = paired;
         _place = new CloudPlace(_tree, paired?.CloudPath ?? string.Empty);
 
         if (paired is not null)
         {
-            _removals = new DeletionGuard(_clock, _synced, ItemMark.RemovalHeld);
+            _removals = new DeletionGuard(_clock, _synced, ItemMark.RemovalHeld, asksForMost: true);
             _ignoreFile = new IgnoreFile(client, _tree, local, paired.CloudPath);
         }
 
@@ -206,6 +214,26 @@ public sealed class LibrarySync : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// What the person chose about files that are left out otherwise. Other choices have the whole folder looked through,
+    /// because what was left out until now can be anywhere.
+    /// </summary>
+    public SyncChoices Choices
+    {
+        get => _choices;
+        set
+        {
+            if (value != _choices)
+            {
+                _choices = value;
+                Notice(null);
+            }
+        }
+    }
+
+    /// <summary>What stays here of what is new.</summary>
+    private LeftOutRules LeftOut => new(_ignored, _choices);
 
     /// <summary>
     /// True when something is still to be done although the library did not change on the server: something changed
@@ -294,7 +322,7 @@ public sealed class LibrarySync : IDisposable
         {
             _deletions.Keep();
 
-            foreach (SyncedItem missing in LocalScan.Run(_local, _synced, null, _ignored).Missing)
+            foreach (SyncedItem missing in LocalScan.Run(_local, _synced, null, LeftOut).Missing)
             {
                 UnseenFolders.Forget(_synced, missing);
             }
@@ -361,7 +389,7 @@ public sealed class LibrarySync : IDisposable
         try
         {
             // Asked for once more, because a round may just have ended.
-            LocalScan scan = LocalScan.Run(_local, _synced, FindUnsentFolders(), _ignored);
+            LocalScan scan = LocalScan.Run(_local, _synced, FindUnsentFolders(), LeftOut);
 
             if (scan.Missing.Count == 0 || _local.IsIntact)
             {
@@ -806,7 +834,7 @@ public sealed class LibrarySync : IDisposable
             _lookedAtAll = _clock.GetTimestamp();
         }
 
-        LocalScan scan = LocalScan.Run(_local, _synced, folders, _ignored);
+        LocalScan scan = LocalScan.Run(_local, _synced, folders, LeftOut);
 
         // Another ordinary folder in the place of this one, such as a restored copy, can have files of all the same names.
         // Nothing would be missing then, but older files would be sent over newer ones.

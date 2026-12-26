@@ -56,6 +56,42 @@ public static class LocalNames
     private static readonly string[] UnfinishedExtensions = [".crdownload", ".opdownload", ".partial", ".part", ".sv$", ".ac$"];
 
     /// <summary>
+    /// Files that a program goes on changing in many places for as long as it runs: mailboxes, databases, notebooks and the
+    /// disks of virtual computers. A copy that is made meanwhile looks whole and can be damaged, because part of a change is
+    /// in it and the rest is not.
+    /// </summary>
+    private static readonly HashSet<string> ChangedInPlaceExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Outlook.
+        ".pst", ".ost",
+
+        // Access, SQLite, SQL Server, FileMaker, dBase and Firebird.
+        ".mdb", ".accdb", ".mde", ".accde", ".db", ".db3", ".sqlite", ".sqlite3", ".s3db", ".sl3", ".mdf", ".ndf", ".ldf", ".fmp12", ".dbf", ".fdb", ".gdb",
+
+        // QuickBooks, Quicken, Microsoft Money and Lightroom keep theirs under names of their own.
+        ".qbw", ".tlg", ".qdf", ".mny", ".lrcat",
+
+        // OneNote.
+        ".one", ".onetoc2",
+
+        // Virtual disks, and the disks of VeraCrypt.
+        ".vhd", ".vhdx", ".avhdx", ".vmdk", ".vmem", ".vdi", ".qcow2", ".hc",
+    };
+
+    /// <summary>What SQLite puts after a database's whole name for the files it keeps beside it. Each fits only the others.</summary>
+    private static readonly string[] DatabaseCompanions = ["-wal", "-shm", "-journal"];
+
+    /// <summary>
+    /// Whether a file is only sent once no program has it open. Any other is also sent while it is open, as soon as its
+    /// contents have settled.
+    /// </summary>
+    public static bool IsSentOnceClosed(string name) =>
+        ChangedInPlaceExtensions.Contains(Path.GetExtension(name)) || Array.Exists(DatabaseCompanions, end => name.EndsWith(end, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether a file is by its name one that a program made for a moment. People can choose to have these sent.</summary>
+    public static bool IsTemporary(string name) => Path.GetExtension(name).Equals(".tmp", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether opening such a file is enough for Windows or a mail program to give it a new date. A new date alone then
     /// says nothing.
     /// </summary>

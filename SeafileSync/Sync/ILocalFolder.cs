@@ -99,6 +99,13 @@ public interface ILocalFolder
     /// </summary>
     bool IsIntact { get; }
 
+    /// <summary>
+    /// Whether a file is a shortcut that is of use on this computer only, in a folder where programs put such shortcuts by
+    /// themselves. Asked only about files that <see cref="ProgramShortcut.CanBe"/> one.
+    /// </summary>
+    /// <remarks>Programs put none into a drive, so whoever has one there wants it there.</remarks>
+    bool IsProgramShortcut(string path) => false;
+
     /// <summary>Opens a file to send it. Null while a program is still writing it, or when it is gone.</summary>
     LocalFile? Open(string path);
 

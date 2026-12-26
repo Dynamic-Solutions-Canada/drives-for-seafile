@@ -22,6 +22,7 @@ internal static class AccountText
         TrayState.NeedsAttention when accounts.Sessions.Any(session => session.HasFolderQuestions) => UiText.Get("status.folder-question"),
         TrayState.NeedsAttention => UiText.Get("status.drive-not-shown"),
         TrayState.Offline => UiText.Get("status.offline"),
+        TrayState.Paused when accounts.IsKeptFromConnection => UiText.Get("status.metered"),
         TrayState.Paused => Paused(),
         TrayState.Online when accounts.Sessions.Any(session => session.Status == DrivesStatus.Syncing) => UiText.Get("status.syncing"),
         TrayState.Online when accounts.Sessions.Any(session => session.HasWaitingChanges) => UiText.Get("status.waiting"),
@@ -59,6 +60,7 @@ internal static class AccountText
             _ when status is DrivesStatus.Offline or DrivesStatus.Connecting => "waiting.offline",
             _ when status == DrivesStatus.SignedOut => "waiting.signed-out",
             _ when status == DrivesStatus.Paused => "waiting.paused",
+            _ when status == DrivesStatus.Metered => "waiting.metered",
             UnsentReason.Sending => "waiting.sending",
             _ => "waiting.in-line",
         });

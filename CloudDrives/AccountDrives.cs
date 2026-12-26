@@ -38,6 +38,12 @@ public enum DrivesStatus
 
     /// <summary>The person has everything wait that happens by itself. Files still open.</summary>
     Paused,
+
+    /// <summary>
+    /// The same because the connection is metered, and the person does not want it used. This ends by itself with another
+    /// connection.
+    /// </summary>
+    Metered,
 }
 
 /// <summary>What the app decides about an account's drives.</summary>
@@ -71,6 +77,14 @@ public sealed record AccountDrivesOptions
 
     /// <summary>Until when the person paused syncing in an earlier run. Null when they did not.</summary>
     public DateTimeOffset? PausedUntil { get; init; }
+
+    /// <summary>What the person chose about syncing. Changed later with <see cref="AccountDrives.Preferences"/>.</summary>
+    public SyncPreferences Preferences { get; init; } = new(new SyncChoices(), UsesMeteredConnections: false);
+
+    /// <summary>
+    /// Says whether the connection is metered, in a test that cannot change that. Null to ask Windows.
+    /// </summary>
+    internal Func<bool>? IsMetered { get; init; }
 
     /// <summary>
     /// How long the server has to go on saying that a library is gone before it is taken away here. A server that is just
@@ -149,8 +163,11 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>Until when syncing is paused, as UTC ticks, so that it can be read from any thread. In the past when it is not.</summary>
     private long _pausedUntil;
 
-    /// <summary>Whether the libraries were last told to wait.</summary>
-    private volatile bool _isPauseApplied;
+    /// <summary>Whether the person had paused syncing when the libraries were last told whether to wait.</summary>
+    private volatile bool _wasPausedByPerson;
+
+    private readonly MeteredConnection _connection = new();
+    private volatile SyncPreferences _preferences;
 
     private Task _work = Task.CompletedTask;
     private long _nextList;
@@ -172,6 +189,7 @@ public sealed class AccountDrives : IAsyncDisposable
         _state = state;
         _options = options;
         _pausedUntil = options.PausedUntil?.UtcTicks ?? 0;
+        _preferences = options.Preferences;
         _connections = new LibraryConnections(http, account, state);
         _rules = new RulesWatch(http);
         Author author = new(options.AccountName, options.Device.Id, options.Device.Name, options.Device.AppVersion);
@@ -190,7 +208,8 @@ public sealed class AccountDrives : IAsyncDisposable
 
     public DrivesStatus Status => _serverStatus switch
     {
-        DrivesStatus.UpToDate when IsPaused => DrivesStatus.Paused,
+        DrivesStatus.UpToDate when IsPausedByPerson => DrivesStatus.Paused,
+        DrivesStatus.UpToDate when IsKeptFromConnection => DrivesStatus.Metered,
         DrivesStatus.UpToDate when Libraries.Any(library => library.IsSyncing) => DrivesStatus.Syncing,
         _ => _serverStatus,
     };
@@ -198,7 +217,13 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>Whether the server cannot be used because its certificate is not valid, or this computer's clock is wrong.</summary>
     public bool IsNotSecure => _isNotSecure && _serverStatus == DrivesStatus.Offline;
 
-    private bool IsPaused => DateTime.UtcNow.Ticks < Volatile.Read(ref _pausedUntil);
+    /// <summary>Whether everything has to wait that is sent or brought in by itself.</summary>
+    private bool IsPaused => IsPausedByPerson || IsKeptFromConnection;
+
+    private bool IsPausedByPerson => DateTime.UtcNow.Ticks < Volatile.Read(ref _pausedUntil);
+
+    /// <summary>Whether the connection is metered and the person does not want it used.</summary>
+    private bool IsKeptFromConnection => !_preferences.UsesMeteredConnections && (_options.IsMetered?.Invoke() ?? _connection.IsMetered);
 
     /// <summary>The libraries in drives, and the synced folders, that there is something to say about. The rest are the same on both sides.</summary>
     public IReadOnlyList<LibraryState> Libraries =>
@@ -219,6 +244,7 @@ public sealed class AccountDrives : IAsyncDisposable
     public void Start()
     {
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        _connection.Changed += OnPauseChanged;
         _work = Task.Run(RunAsync);
     }
 
@@ -238,6 +264,26 @@ public sealed class AccountDrives : IAsyncDisposable
     public void PauseUntil(DateTimeOffset? until)
     {
         Volatile.Write(ref _pausedUntil, until?.UtcTicks ?? 0);
+        OnPauseChanged();
+    }
+
+    /// <summary>What the person chose about syncing. Another choice counts at once.</summary>
+    public SyncPreferences Preferences
+    {
+        get => _preferences;
+        set
+        {
+            if (value != _preferences)
+            {
+                _preferences = value;
+                OnPauseChanged();
+            }
+        }
+    }
+
+    /// <summary>Something may have to wait from now on, or no longer.</summary>
+    private void OnPauseChanged()
+    {
         ApplyPause();
         RaiseIfChanged();
         Wake();
@@ -420,6 +466,7 @@ public sealed class AccountDrives : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        _connection.Dispose();
         await _stop.CancelAsync().ConfigureAwait(false);
         await _work.ConfigureAwait(false);
         await _folders.DisposeAsync().ConfigureAwait(false);
@@ -534,6 +581,7 @@ public sealed class AccountDrives : IAsyncDisposable
         try
         {
             await DropLostAsync().ConfigureAwait(false);
+            _connection.Look();
             ApplyPause();
             LookAtDisk();
 
@@ -594,13 +642,13 @@ public sealed class AccountDrives : IAsyncDisposable
     }
 
     /// <summary>
-    /// The usual pace, or less when a pause ends before that. What counts is whether this check was made during the pause, not
-    /// whether it still goes on: Windows can wake the app a moment too early, and a pause that ends in the middle of a check
-    /// would then last until the next one.
+    /// The usual pace, or less when a pause ends before that. One because of the connection has no end that is known. What
+    /// counts is whether this check was made during the pause, not whether it still goes on: Windows can wake the app a
+    /// moment too early, and a pause that ends in the middle of a check would then last until the next one.
     /// </summary>
     private TimeSpan UntilNextCheck()
     {
-        if (!_isPauseApplied)
+        if (!_wasPausedByPerson)
         {
             return CheckEvery;
         }
@@ -611,8 +659,8 @@ public sealed class AccountDrives : IAsyncDisposable
 
     private void ApplyPause()
     {
+        _wasPausedByPerson = IsPausedByPerson;
         bool isPaused = IsPaused;
-        _isPauseApplied = isPaused;
 
         foreach (MountedDrive drive in _mounted.Values)
         {
@@ -829,6 +877,7 @@ public sealed class AccountDrives : IAsyncDisposable
             if (heads.TryGetValue(place.LibraryId, out string? head))
             {
                 place.Rules = _rules.For(place.LibraryId);
+                place.Choices = _preferences.Choices;
                 place.StartRound(head);
             }
         }

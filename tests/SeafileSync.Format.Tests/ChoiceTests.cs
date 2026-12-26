@@ -12,6 +12,7 @@ internal static class ChoiceTests
     public static readonly (string, Func<Task>)[] All =
     [
         ("folders of a person's own can be synced, and those of Windows cannot", Harness.Sync(RefusesUnfitFolders)),
+        ("folders that other programs sync are recognised by what is in them", Harness.Sync(RecognisesOtherPrograms)),
         ("the folders that the official program syncs are found", Harness.Sync(FindsOfficialFolders)),
         ("what is remembered of folders and of drives can be told apart", Harness.Sync(TellsFoldersFromDrives)),
     ];
@@ -52,6 +53,27 @@ internal static class ChoiceTests
         }
 
         static string ProfileInCapitals(string rest) => Profile.ToUpperInvariant() + rest;
+    }
+
+    private static void RecognisesOtherPrograms()
+    {
+        foreach ((string? expected, string[] names) in new (string?, string[])[]
+        {
+            ("Syncthing", ["a.txt", ".stfolder"]),
+            ("Nextcloud/ownCloud", [".sync_1a2b3c4d5e6f.db", "a.txt"]),
+            ("Nextcloud/ownCloud", ["._sync_1a2b3c4d5e6f.db-wal"]),
+            ("Dropbox", ["desktop.ini", ".dropbox.cache"]),
+            ("Dropbox", [".DROPBOX"]),
+            (null, ["Dropbox", "stfolder", ".git", ".sync", "sync_1.db", ".stignore notes.txt"]),
+            (null, []),
+        })
+        {
+            Harness.Equal(expected, OtherSyncProgram.Find(names), $"the program that syncs a folder with {string.Join(", ", names)}");
+        }
+
+        string[] own = [".stfolder", ".stversions", ".dropbox", ".sync_1a2b.db-shm", ".nextcloudsync.log", ".syncthing.Plan.docx.tmp", "~syncthing~Plan.docx.tmp", ".Plan.docx.~1a2B3c"];
+        string[] others = ["Plan.docx", ".gitignore", ".sync", "Dropbox.txt", ".Plan.~old", "Plan.~1a2b", ".~1a", ".syncthing.txt", "syncthing.tmp"];
+        Harness.Same(own, own.Concat(others).Where(OtherSyncProgram.IsItsOwn), "what is kept from the server");
     }
 
     private static void FindsOfficialFolders()

@@ -38,7 +38,8 @@ internal sealed class Computer : IDisposable
     private StateDatabase _state = null!;
 
     /// <param name="mayWrite">Whether the account may change the library.</param>
-    public Computer(bool mayWrite = true)
+    /// <param name="usualFolder">Which of the person's usual folders an ordinary folder is. See <see cref="FolderPair.UsualFolder"/>.</param>
+    public Computer(bool mayWrite = true, string? usualFolder = null)
     {
         _author = mayWrite ? Me : null;
         string? place = PlaceOfOrdinaryFolder.Value;
@@ -47,7 +48,7 @@ internal sealed class Computer : IDisposable
 
         if (_real is not null)
         {
-            _pair = new FolderPair("test", _real.FullPath, _real.Disk.IdentityOf(_real.FullPath)!, PretendServer.LibraryId, place!);
+            _pair = new FolderPair("test", _real.FullPath, _real.Disk.IdentityOf(_real.FullPath)!, PretendServer.LibraryId, place!) { UsualFolder = usualFolder };
             _real.BringAll = SyncAsync;
         }
 
@@ -223,12 +224,24 @@ internal sealed class Computer : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// How many files a held deletion here is said to be. Counting ends once it is certain that someone has to be asked, which
+    /// in an ordinary folder is at half of its files already.
+    /// </summary>
+    /// <param name="deleted">How many are deleted.</param>
+    /// <param name="of">How many there were.</param>
+    public static int CountedDeletions(int deleted, int of) =>
+        Math.Min(deleted, (HasOrdinaryFolder ? Math.Clamp(of / 2, LibrarySync.FewDeletions, LibrarySync.MostDeletions) : LibrarySync.MostDeletions) + 1);
+
     /// <summary>Agrees to emptying a folder, when there were few enough files that nobody would be asked about them otherwise.</summary>
     /// <param name="result">How the round ended.</param>
     /// <param name="always">Also when something new came in meanwhile, because the question stays until it is answered.</param>
     private bool AgreesTo(SyncResult result, bool always)
     {
-        if (result.HeldDeletions is > 0 and <= LibrarySync.MostDeletions && (always || Folder.Files.Count == 0))
+        // Held deletions are only counted until it is certain that someone has to be asked, so the files themselves count here.
+        bool isFew = Server.Contents.Values.OfType<string>().Count() <= LibrarySync.MostDeletions;
+
+        if (result.HeldDeletions > 0 && isFew && (always || Folder.Files.Count == 0))
         {
             Sync.AllowDeletions();
             return true;

@@ -24,13 +24,17 @@ internal sealed partial class FolderScenarios(TestServer administrator, TestServ
         ("folder: emptying either side asks first", AsksBeforeEmptying),
         ("folder: documents are locked while they are open, and others' locks count", LocksDocuments),
         ("folder: what a program writes to a file it keeps open is sent", SendsOpenFiles),
+        ("folder: a database is only sent once it is closed", SendsDatabaseOnceClosed),
+        ("folder: shortcuts to programs stay on the desktop, unless they are wanted", KeepsProgramShortcuts),
         ("folder: one that is not synced any more stays as it is", StaysWhenLetGo),
         ("folder: ending the app at any moment loses nothing", SurvivesEnding),
         ("folder: links and drives in it are left alone", LeavesLinksAlone),
         ("folder: files move between it and a drive", MovesToAndFromDrives),
         ("folder: unfit folders are not offered", RefusesUnfitFolders),
         ("folder: thousands of files and a large one arrive", SyncsMany),
+        ("folder: one that another program syncs is recognised", RecognisesOtherPrograms),
         ("folder: pausing stops everything and loses nothing", Pauses),
+        ("folder: on a metered connection everything waits, but files still open", WaitsOnMeteredConnection),
     ];
 
     private async Task SyncsBothWays()
@@ -145,10 +149,10 @@ internal sealed partial class FolderScenarios(TestServer administrator, TestServ
 
         try
         {
-            KeepVideosIn(folder);
+            KeepIn(Videos, folder);
             await PairAsync("videos", folder, library);
             await FolderSettlesAsync("videos", library, folder);
-            KeepVideosIn(elsewhere);
+            KeepIn(Videos, elsewhere);
             File.Move(Path.Combine(folder, "a.txt"), Path.Combine(elsewhere, "a.txt"));
             await RefreshUntilAsync(async () => (await Host.SendAsync("folder videos")).Contains("trouble=FolderMoved", StringComparison.Ordinal), "the app says that Windows keeps it elsewhere");
             await Task.Delay(WouldHaveArrived);
@@ -156,22 +160,23 @@ internal sealed partial class FolderScenarios(TestServer administrator, TestServ
 
             // Back again, as when the backup is turned off.
             File.Move(Path.Combine(elsewhere, "a.txt"), Path.Combine(folder, "a.txt"));
-            KeepVideosIn(folder);
+            KeepIn(Videos, folder);
             Same(["a.txt = a", "b.txt = b"], await FolderSettlesAsync("videos", library, folder), "both sides at last");
         }
         finally
         {
-            KeepVideosIn(usual);
+            KeepIn(Videos, usual);
         }
 
         await UnpairAsync("videos");
     }
 
-    private static void KeepVideosIn(string folder)
-    {
-        Guid videos = new("18989B1D-99B5-455B-841C-AB7C74E4DDFC");
-        Marshal.ThrowExceptionForHR(SHSetKnownFolderPath(in videos, 0, 0, folder));
-    }
+    /// <summary>What Windows calls two of its folders.</summary>
+    private static readonly Guid Videos = new("18989B1D-99B5-455B-841C-AB7C74E4DDFC");
+    private static readonly Guid Desktop = new("B4BFCC3A-DB2C-424C-B029-7FE99A87C641");
+
+    /// <summary>Has Windows use a folder as the person's Videos or the like, as OneDrive's backup does.</summary>
+    private static void KeepIn(Guid usualFolder, string folder) => Marshal.ThrowExceptionForHR(SHSetKnownFolderPath(in usualFolder, 0, 0, folder));
 
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int SHSetKnownFolderPath(in Guid folder, uint flags, nint token, string path);
@@ -303,6 +308,92 @@ internal sealed partial class FolderScenarios(TestServer administrator, TestServ
         await Wait.UntilAsync(async () => await person.ReadAsync(library, "another name.txt") == "changed", "a change shows under the file's other name too");
         await FolderSettlesAsync("open", library, folder);
         await UnpairAsync("open");
+    }
+
+    private async Task SendsDatabaseOnceClosed()
+    {
+        string library = await person.CreateLibraryAsync("Databases");
+        string folder = NewFolder("Databases");
+        string path = Path.Combine(folder, "shop.db");
+        File.WriteAllText(path, "first");
+        File.WriteAllText(Path.Combine(folder, "journal.txt"), "first");
+        await PairAsync("databases", folder, library);
+        await FolderSettlesAsync("databases", library, folder);
+
+        using (FileStream database = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        using (FileStream journal = new(Path.Combine(folder, "journal.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            database.Write("again"u8);
+            database.Flush(flushToDisk: true);
+            journal.Write("again"u8);
+            journal.Flush(flushToDisk: true);
+
+            // The other file shows that enough time went by.
+            await Wait.UntilAsync(async () => await person.ReadAsync(library, "journal.txt") == "again", "an ordinary file is sent while it is open", 60);
+            await Task.Delay(WouldHaveArrived);
+            Equal("first", await person.ReadAsync(library, "shop.db"), "the database on the server while it is open");
+            Check((await Host.SendAsync("unsent")).Contains("shop.db Edited InUse", StringComparison.Ordinal), "it to be listed as waiting for its program");
+        }
+
+        await Wait.UntilAsync(async () => await person.ReadAsync(library, "shop.db") == "again", "it is sent once it is closed", 60);
+        await FolderSettlesAsync("databases", library, folder);
+        await UnpairAsync("databases");
+    }
+
+    private async Task KeepsProgramShortcuts()
+    {
+        string library = await person.CreateLibraryAsync("Shared desktop");
+        string usual = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        string folder = NewFolder("Shared desktop");
+        string elsewhere = NewFolder("Beside the desktop");
+        string document = Path.Combine(elsewhere, "Plan.txt");
+        File.WriteAllText(document, "plan");
+
+        MakeShortcut(Path.Combine(folder, "Notepad.lnk"), @"C:\Windows\System32\notepad.exe");
+        MakeShortcut(Path.Combine(folder, "By variable.lnk"), @"%windir%\System32\cmd.exe");
+        MakeShortcut(Path.Combine(folder, "Plan.lnk"), document);
+        MakeShortcut(Path.Combine(folder, "Folder.lnk"), elsewhere);
+        File.WriteAllText(Path.Combine(folder, "Game.url"), "[InternetShortcut]\r\nURL=steam://rungameid/1\r\n");
+        File.WriteAllText(Path.Combine(folder, "Website.url"), "[InternetShortcut]\r\nURL=https://example.com/\r\n");
+
+        string[] always = ["Folder.lnk", "Plan.lnk", "Website.url"];
+        string[] all = ["By variable.lnk", "Folder.lnk", "Game.url", "Notepad.lnk", "Plan.lnk", "Website.url"];
+
+        try
+        {
+            KeepIn(Desktop, folder);
+            await PairAsync("shared-desktop", folder, library);
+            await Wait.UntilAsync(async () => (await person.ListAsync(library, string.Empty)).Count >= always.Length, "the other shortcuts are sent");
+            await Task.Delay(WouldHaveArrived);
+            Same(always, (await person.ListAsync(library, string.Empty)).Order(StringComparer.Ordinal), "the server");
+            Equal(string.Empty, await Host.SendAsync("unsent"), "what counts as waiting");
+
+            await Host.SendAsync("prefer shortcuts");
+            await Wait.UntilAsync(async () => (await person.ListAsync(library, string.Empty)).Count == all.Length, "the rest follows once it is wanted");
+            Same(all, (await person.ListAsync(library, string.Empty)).Order(StringComparer.Ordinal), "the server then");
+
+            await Host.SendAsync("prefer");
+            await Task.Delay(WouldHaveArrived);
+            Same(all, (await person.ListAsync(library, string.Empty)).Order(StringComparer.Ordinal), "the server after it was turned off again");
+            Same(all, Names(folder).Where(name => !name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal), "the desktop");
+        }
+        finally
+        {
+            KeepIn(Desktop, usual);
+            await Host.SendAsync("prefer");
+        }
+
+        await UnpairAsync("shared-desktop");
+    }
+
+    /// <summary>Has Windows itself make a shortcut, as programs do when they are installed.</summary>
+    private static void MakeShortcut(string path, string target)
+    {
+        Type maker = Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!;
+        dynamic shell = Activator.CreateInstance(maker)!;
+        dynamic shortcut = shell.CreateShortcut(path);
+        shortcut.TargetPath = target;
+        shortcut.Save();
     }
 
     private async Task StaysWhenLetGo()
@@ -476,6 +567,26 @@ internal sealed partial class FolderScenarios(TestServer administrator, TestServ
         await UnpairAsync("fit");
     }
 
+    private async Task RecognisesOtherPrograms()
+    {
+        string folder = NewFolder("Shared twice");
+        string inner = Directory.CreateDirectory(Path.Combine(folder, "Inner")).FullName;
+        string deep = Directory.CreateDirectory(Path.Combine(inner, "Deep")).FullName;
+        Equal("(none)", await Host.SendAsync("other " + inner), "the program that syncs an ordinary folder");
+        DirectoryInfo mark = Directory.CreateDirectory(Path.Combine(inner, ".stfolder"));
+        mark.Attributes |= FileAttributes.Hidden;
+
+        foreach (string path in new[] { inner, deep, folder })
+        {
+            Equal("Syncthing", await Host.SendAsync("other " + path), "the program that syncs " + path);
+            Equal("None", (await Host.SendAsync("look " + path)).Split(' ')[0], "what keeps it from being synced");
+        }
+
+        mark.Delete();
+        File.WriteAllText(Path.Combine(folder, ".sync_1a2b3c4d.db"), "n");
+        Equal("Nextcloud/ownCloud", await Host.SendAsync("other " + deep), "the program that syncs a folder two levels up");
+    }
+
     private async Task SyncsMany()
     {
         const int count = 3000;
@@ -527,6 +638,52 @@ internal sealed partial class FolderScenarios(TestServer administrator, TestServ
         await Host.SendAsync("resume");
         Same(["a.txt = a", "mine.txt = mine", "theirs.txt = theirs"], await FolderSettlesAsync("paused", library, folder), "both sides after it");
         await UnpairAsync("paused");
+    }
+
+    private async Task WaitsOnMeteredConnection()
+    {
+        string shown = await person.CreateLibraryAsync("Metered drive");
+        await person.UploadAsync(shown, "online.txt", "online"u8.ToArray());
+        string online = Path.Combine(await LibraryAsync("Metered drive"), "online.txt");
+        await RefreshUntilAsync(() => File.Exists(online), "the file is shown in the drive");
+        string library = await person.CreateLibraryAsync("Metered folder");
+        string folder = NewFolder("Metered folder");
+        File.WriteAllText(Path.Combine(folder, "a.txt"), "a");
+        await PairAsync("metered", folder, library);
+        await FolderSettlesAsync("metered", library, folder);
+
+        await Host.SendAsync("metered on");
+        await Host.WaitForAsync("Metered");
+        File.WriteAllText(Path.Combine(folder, "mine.txt"), "mine");
+        await person.UploadAsync(library, "theirs.txt", "theirs"u8.ToArray());
+        await Host.SendAsync("refresh");
+        await Task.Delay(WouldHaveArrived);
+        Same(["a.txt = a", "theirs.txt = theirs"], await person.ReadAllAsync(library), "the server meanwhile");
+        Same(["a.txt = a", "mine.txt = mine"], ReadAll(folder), "the folder meanwhile");
+        Check(!IsHere(online), "the file in the drive not to be here yet");
+        Equal("online", File.ReadAllText(online), "a file that is opened in the drive");
+
+        // The person's own pause counts first, and its end does not end this.
+        await Host.SendAsync("pause 600");
+        await Host.WaitForAsync("Paused");
+        await Host.SendAsync("resume");
+        await Host.WaitForAsync("Metered");
+
+        // Allowed by the setting, on the same connection.
+        await Host.SendAsync("prefer metered");
+        await Host.WaitForAsync("UpToDate");
+        Same(["a.txt = a", "mine.txt = mine", "theirs.txt = theirs"], await FolderSettlesAsync("metered", library, folder), "both sides once it is allowed");
+
+        // Waiting again, until there is another connection.
+        await Host.SendAsync("prefer");
+        await Host.WaitForAsync("Metered");
+        File.WriteAllText(Path.Combine(folder, "later.txt"), "later");
+        await Task.Delay(WouldHaveArrived);
+        Check(await person.ReadAsync(library, "later.txt") is null, "a file made then to wait");
+        await Host.SendAsync("metered off");
+        await Host.WaitForAsync("UpToDate");
+        await Wait.UntilAsync(async () => await person.ReadAsync(library, "later.txt") == "later", "it is sent over the next connection");
+        await UnpairAsync("metered");
     }
 
     private static void CreateSecondName(string file, string name) => new WindowsMachineDisk().LinkAnother(file, name);

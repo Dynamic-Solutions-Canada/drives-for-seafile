@@ -57,6 +57,8 @@ Install the development package in a throwaway session of the test VM, as `live-
 - "Share link…" opens a window in front of Explorer. The link works in a private browser window, and no longer after "Stop sharing". "Older versions" and "View on website" open the browser signed in.
 - A folder of photos shows pictures, and the files stay online.
 - Pausing from the tray menu changes the icon and its text. "Waiting changes" lists a file saved meanwhile, and is empty again after resuming.
+- With the connection marked as metered in Windows' settings, the tray and the Drives page say that syncing waits. The button there and the switch under Settings, Syncing, let it go on.
+- Adding a folder that has a `.stfolder` in it warns that Syncthing already syncs it. Both answers work.
 - "Synced folders" suggests Documents and the others. Syncing one makes a library of that name, and a folder in another library can be chosen or made. A folder in OneDrive or `C:\Windows` is refused with the reason.
 - Renaming a synced folder makes its row say that it is missing, and renaming it back clears that. Emptying one asks before the server is emptied.
 - Turning a department on and off adds and removes its drive.

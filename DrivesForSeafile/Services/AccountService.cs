@@ -2,6 +2,7 @@ using CloudDrives;
 using DrivesForSeafile.Classes;
 using Microsoft.UI.Dispatching;
 using SeafileSync.Http;
+using SeafileSync.Sync;
 using SeafileSync.Web;
 
 namespace DrivesForSeafile.Services;
@@ -194,6 +195,25 @@ public sealed class AccountService
         Changed?.Invoke();
     }
 
+    /// <summary>Whether syncing waits only because the connection is metered. The person may not know, so it is said.</summary>
+    public bool IsKeptFromConnection => PausedUntil is null && _sessions.Any(session => session.Status == DrivesStatus.Metered);
+
+    /// <summary>Has every account follow what the settings say about syncing. Called after they change.</summary>
+    public void ApplyPreferences()
+    {
+        foreach (AccountSession session in _sessions)
+        {
+            session.Prefer(Preferences);
+        }
+
+        Changed?.Invoke();
+    }
+
+    /// <summary>What the settings say about syncing.</summary>
+    private static SyncPreferences Preferences => new(
+        new SyncChoices(SendsTemporaryFiles: SettingsManager.Current.SyncTemporaryFiles, SendsProgramShortcuts: SettingsManager.Current.SyncProgramShortcuts),
+        SettingsManager.Current.SyncOnMeteredConnections);
+
     /// <summary>
     /// Disconnects the drives as the app closes. Runs on the interface's thread, which Windows gives a few seconds, so
     /// it does not wait for a server that does not answer.
@@ -223,7 +243,7 @@ public sealed class AccountService
                 return TrayState.Offline;
             }
 
-            if (_sessions.Any(session => session.Status == DrivesStatus.Paused))
+            if (_sessions.Any(session => session.Status is DrivesStatus.Paused or DrivesStatus.Metered))
             {
                 return TrayState.Paused;
             }
@@ -269,7 +289,7 @@ public sealed class AccountService
 
     private void Open(SavedAccount saved)
     {
-        AccountSession session = new(saved, _store, _device, PausedUntil);
+        AccountSession session = new(saved, _store, _device, PausedUntil, Preferences);
         session.Changed += () => _interface.TryEnqueue(() => OnSessionChanged(session));
         _sessions = [.. _sessions, session];
         session.Start();

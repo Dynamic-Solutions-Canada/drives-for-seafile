@@ -1,3 +1,4 @@
+using DrivesForSeafile.Classes;
 using DrivesForSeafile.Controls;
 using DrivesForSeafile.Services;
 using Microsoft.UI.Xaml;
@@ -52,16 +53,29 @@ public sealed partial class DrivesPage : Page, ILivePage
             }
         }
 
-        bool isPaused = AccountService.PausedUntil is not null;
-        PauseBar.Message = isPaused ? AccountText.Paused() : string.Empty;
-        PauseBar.IsOpen = isPaused;
-        PauseBar.Visibility = isPaused ? Visibility.Visible : Visibility.Collapsed;
+        Show(PauseBar, AccountService.PausedUntil is null ? null : AccountText.Paused());
+        Show(MeteredBar, _accounts.IsKeptFromConnection ? UiText.Get("status.metered-note") : null);
 
         bool isEmpty = _accounts.Sessions.Count == 0;
         WelcomeCard.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         Welcome.Say(
             UiText.Get(_accounts.IsUnreadable ? "welcome.unreadable-title" : "welcome.title"),
             UiText.Get(_accounts.IsUnreadable ? "welcome.unreadable" : "welcome.text"));
+    }
+
+    /// <summary>Shows a bar with a message, or hides it when there is none.</summary>
+    private static void Show(InfoBar bar, string? message)
+    {
+        bar.Message = message ?? string.Empty;
+        bar.IsOpen = message is not null;
+        bar.Visibility = message is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Turns on the setting of the same name.</summary>
+    private void UseMetered_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsManager.Change(settings => settings.SyncOnMeteredConnections = true);
+        _accounts.ApplyPreferences();
     }
 
     private void Resume_Click(object sender, RoutedEventArgs e) => _accounts.PauseUntil(null);

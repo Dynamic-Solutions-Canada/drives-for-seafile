@@ -9,7 +9,11 @@ namespace SeafileSync.Sync;
 /// <param name="clock">Tells the time.</param>
 /// <param name="synced">Remembers what someone has to agree to, so that the question outlasts the app.</param>
 /// <param name="mark">As what it is remembered there.</param>
-internal sealed class DeletionGuard(TimeProvider clock, SyncedTree synced, ItemMark mark)
+/// <param name="asksForMost">
+/// Whether someone also has to agree when it is most of what is synced, however few files that are. True for an ordinary
+/// folder, in which a mistake or another program can delete years of work that is only a few dozen files.
+/// </param>
+internal sealed class DeletionGuard(TimeProvider clock, SyncedTree synced, ItemMark mark, bool asksForMost = false)
 {
     /// <summary>How long nothing may have been deleted before a deletion counts as over.</summary>
     private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(1.5);
@@ -51,7 +55,10 @@ internal sealed class DeletionGuard(TimeProvider clock, SyncedTree synced, ItemM
         }
     }
 
-    /// <summary>How many files may be deleted now without someone agreeing first, besides those they agreed to.</summary>
+    /// <summary>
+    /// How many files may be deleted now without someone agreeing first, besides those they agreed to. Ask before anything
+    /// is written down as deleted, because half is reckoned from what is synced.
+    /// </summary>
     public int Allowance
     {
         get
@@ -63,9 +70,23 @@ internal sealed class DeletionGuard(TimeProvider clock, SyncedTree synced, ItemM
                     _saved.Dequeue();
                 }
 
-                return Math.Max(0, LibrarySync.MostDeletions - _saved.Sum(saved => saved.Files));
+                int saved = _saved.Sum(deletion => deletion.Files);
+                return Math.Max(0, FindLimit(saved) - saved);
             }
         }
+    }
+
+    /// <summary>How many files may be deleted within <see cref="CountedFor"/> altogether.</summary>
+    /// <param name="saved">How many of them are deleted already, and so are missing from what is synced now.</param>
+    private int FindLimit(int saved)
+    {
+        if (!asksForMost)
+        {
+            return LibrarySync.MostDeletions;
+        }
+
+        int half = (synced.CountFiles() + saved) / 2;
+        return Math.Clamp(half, LibrarySync.FewDeletions, LibrarySync.MostDeletions);
     }
 
     /// <summary>Notes that something was deleted just now.</summary>

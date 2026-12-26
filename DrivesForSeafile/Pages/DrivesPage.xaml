@@ -15,6 +15,13 @@
                 </InfoBar.ActionButton>
             </InfoBar>
 
+            <!-- Shown while everything waits because the connection is metered -->
+            <InfoBar x:Name="MeteredBar" IsClosable="False" IsOpen="False" Visibility="Collapsed" Margin="0,0,0,8" AutomationProperties.AutomationId="MeteredBar">
+                <InfoBar.ActionButton>
+                    <Button l10n:Localize.Content="settings.metered" Click="UseMetered_Click" AutomationProperties.AutomationId="UseMeteredButton" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
             <!-- One section per account, built in code: what it holds comes from the server -->
             <StackPanel x:Name="AccountsPanel" />
 

@@ -13,6 +13,7 @@ internal static class NameTests
         ("ordinary names are let through", Harness.Sync(AllowsOrdinaryNames)),
         ("a folder leaves out what cannot be shown and says so", Harness.Sync(ListsHiddenItems)),
         ("Windows' own per-folder files are left out quietly", Harness.Sync(LeavesOutPerComputerFiles)),
+        ("databases and the like are only sent once they are closed", Harness.Sync(WaitsForDatabases)),
         ("second copies get names that always fit and that are free", Harness.Sync(NamesSecondCopies)),
         ("a second copy is recognised by its name", Harness.Sync(RecognisesSecondCopies)),
     ];
@@ -44,6 +45,26 @@ internal static class NameTests
         FolderView view = FolderView.Of(string.Empty, folder);
         Harness.Same(["notes.txt"], view.Items.Keys, "shown");
         Harness.Equal(0, view.Hidden.Count, "reported");
+    }
+
+    private static void WaitsForDatabases()
+    {
+        string[] closed = ["Mail.pst", "Mail.OST", "Shop.accdb", "app.db", "app.db-wal", "app.sqlite-journal", "Notes.one", "PC.vhdx", "Books.QBW", "secret.hc"];
+        string[] open = ["Report.docx", "Budget.xlsx", "notes.txt", "db", "one", "Drawing.dwg", "wal.txt"];
+        Harness.Same(closed, closed.Concat(open).Where(LocalNames.IsSentOnceClosed), "what is only sent once it is closed");
+
+        PretendClock clock = new();
+        SettledContents settled = new(clock);
+
+        foreach ((string name, bool isSent) in new[] { ("Report.docx", true), ("app.db", false) })
+        {
+            string path = Path.Combine("folder", name);
+            Harness.Check(settled.Read(path, 3, Contents) is null, $"{name} to wait at the first look");
+            clock.Now += TimeSpan.FromMinutes(1);
+            Harness.Equal(isSent, settled.Read(path, 3, Contents) is not null, $"whether {name} is sent while it is open");
+        }
+
+        static Stream Contents() => new MemoryStream([1, 2, 3]);
     }
 
     private static void NamesSecondCopies()

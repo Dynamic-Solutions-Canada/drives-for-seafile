@@ -1,3 +1,5 @@
+using SeafileSync.Folders;
+
 namespace CloudDrives;
 
 /// <summary>Thrown when a download is refused because the disk would be almost full.</summary>
@@ -11,8 +13,8 @@ internal sealed class DiskRoomException() : IOException("There is too little spa
 /// <param name="folder">Any folder on the disk.</param>
 internal sealed class DiskRoom(string folder)
 {
-    /// <summary>How much downloads leave free.</summary>
-    public const long Kept = 100_000_000;
+    /// <summary>How much downloads leave free, the same as in synced folders.</summary>
+    private const long Kept = FileDownloads.RoomKept;
 
     /// <summary>How much is downloaded before the disk is asked again. Other programs use it too.</summary>
     private const long AskEvery = 8 * 1024 * 1024;

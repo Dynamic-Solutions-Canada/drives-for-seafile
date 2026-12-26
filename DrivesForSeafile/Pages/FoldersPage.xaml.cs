@@ -278,12 +278,12 @@ public sealed partial class FoldersPage : Page, ILivePage
     {
         ChosenFolder chosen = await _accounts.LookAtAsync(folder, isSynced);
 
+        string name = Path.GetFileName(folder) is { Length: > 0 } last ? last : folder;
+
         if (chosen.Problem == FolderProblem.None)
         {
-            return chosen;
+            return isSynced || chosen.OtherProgram is not { } program || await AcceptsOtherAsync(window, name, program) ? chosen : null;
         }
-
-        string name = Path.GetFileName(folder) is { Length: > 0 } last ? last : folder;
 
         if (await ConfirmDialog.ConfirmAsync(
             window,
@@ -296,6 +296,13 @@ public sealed partial class FoldersPage : Page, ILivePage
 
         return null;
     }
+
+    /// <summary>Warns that another program syncs a folder too, and asks whether to go on regardless.</summary>
+    private static Task<bool> AcceptsOtherAsync(Window window, string name, string program) => ConfirmDialog.ConfirmAsync(
+        window,
+        UiText.Format("folder.other-title", ("name", name), ("program", program)),
+        UiText.Format("folder.other-text", ("program", program)),
+        UiText.Get("folder.other-confirm"));
 
     private static async Task StopAsync(AccountSession session, SavedFolder folder)
     {

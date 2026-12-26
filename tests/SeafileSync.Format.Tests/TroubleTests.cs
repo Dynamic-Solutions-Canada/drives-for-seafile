@@ -363,10 +363,11 @@ internal static class TroubleTests
     private static async Task HoldsDeletionAfterRestart()
     {
         using Computer pc = await WithManyAsync(501);
+        int held = Computer.CountedDeletions(501, of: 502);
         pc.Folder.Delete("Many0");
-        Harness.Equal(501, (await pc.SyncAsync()).HeldDeletions, "held deletions");
+        Harness.Equal(held, (await pc.SyncAsync()).HeldDeletions, "held deletions");
         pc.Restart();
-        Harness.Equal(501, (await pc.SyncAsync()).HeldDeletions, "held deletions after a restart");
+        Harness.Equal(held, (await pc.SyncAsync()).HeldDeletions, "held deletions after a restart");
 
         // Fewer than there have to be for a question. But this one was asked, and nobody answered it.
         pc.Restart();

@@ -22,7 +22,8 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | What is remembered between runs | `SeafileSync/Local/StateDatabase.cs` |
 | Reading and sending files in parts | `SeafileSync/Contents/` |
 | One account's drives: when to check, what to show | `CloudDrives/AccountDrives.cs` |
-| Syncing ordinary folders: recognising files, downloads, what may be chosen | `SeafileSync/Folders/`, `SeafileSync/Sync/PairedFolder.cs`; what to leave out in `Local/IgnoreRules.cs` |
+| What the person chose about syncing, and whether the connection is metered | `SeafileSync/Sync/SyncChoices.cs`; `CloudDrives/SyncPreferences.cs`, `MeteredConnection.cs` |
+| Syncing ordinary folders: recognising files, downloads, what may be chosen | `SeafileSync/Folders/`, `SeafileSync/Sync/PairedFolder.cs`; what to leave out in `Local/IgnoreRules.cs` and `Sync/LeftOutRules.cs`, with `Local/ProgramShortcut.cs`; other sync programs in `Folders/OtherSyncProgram.cs` |
 | The same on Windows: the folders of an account, the disk | `CloudDrives/SyncedFolder.cs`, `SyncedFolderSet.cs`, `FolderPlace.cs`, `WindowsDisk.cs`, `FileHandles.cs`, `BriefFile.cs`, `ItemKinds.cs` |
 | Windows' own folders such as Documents, and the kind of disk a folder is on | `CloudDrives/UsualFolders.cs`, `DiskKind.cs` |
 | What libraries in drives and synced folders have in common: rounds, locks, notices | `CloudDrives/SyncedPlace.cs`; which libraries are gone in `GoneLibraries.cs` |

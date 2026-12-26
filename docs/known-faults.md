@@ -25,7 +25,12 @@ Compared in December 2026 with the issues, documents and release notes of Nextcl
 | Drives that Windows refuses were reported as fine ([Nextcloud 4401](https://github.com/nextcloud/desktop/issues/4401)), and trying again and again left dead entries in Explorer ([winrt-api 1130](https://github.com/MicrosoftDocs/winrt-api/issues/1130)) | Both | The Drives page says so, and it is tried every 5 minutes. Not checked: the test Windows never refuses for good |
 | A disk shown as a folder of another disk is judged by the wrong one ([Nextcloud 9434](https://github.com/nextcloud/desktop/issues/9434) is about disk formats) | A folder on it could be chosen and then not work | The disk the folder is really on is asked. Not checked: the test Windows has one disk |
 | A new version of a file loses its encryption and rights ([Microsoft on ReplaceFile](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)) | The same | Both are carried over |
-| Programs that read everything download everything ([Nextcloud 11402](https://github.com/nextcloud/desktop/issues/11402)) | The same, down to 100 MB of free space, and nothing said which program it was | The log names the program |
+| Programs that read everything download everything ([Nextcloud 11402](https://github.com/nextcloud/desktop/issues/11402)) | The same, down to 100 MB of free space, and nothing said which program it was | The log names the program, and downloads leave 1 GB free |
+| Databases, mail archives, virtual disks and notebooks were copied while a program wrote to them | A copy that is of no use | They are sent only once they are closed. Two computers that both use one still get second copies |
+| A shared Desktop shows one computer's shortcuts to programs on the others | The same | They stay on the computer they are on, unless the settings say otherwise |
+| Most of a small folder was deleted without a question | Up to 500 files, whatever share of the folder that was | More than half of a synced folder, and at least 20 files, asks too |
+| Metered connections were used like any other | The same | Syncing waits, unless the settings allow it. Battery saver still changes nothing |
+| Two programs synced one folder and undid each other's changes | Only OneDrive and the official program were recognised | The app also recognises Syncthing, Nextcloud, ownCloud and Dropbox, and warns |
 | Someone renames the drive's folder ([OtherSync 10](https://github.com/otherworld-dev/OtherSync/issues/10)) | Windows refuses that while the app runs. While it was closed, a new empty folder was made, and what was not sent stayed in the renamed one, unmentioned | The folder is found by the disk's own number for it and gets its name back |
 | The power fails just after a download was put in place ([Syncthing](https://docs.syncthing.net/advanced/folder-disable-fsync.html)) | With the folder on another disk than what the app remembers, the file could look deleted | The new name is written down on the disk before it is remembered. This took 0.4 ms for each file on the test Windows |
 
@@ -44,13 +49,8 @@ Each of these is a check now, so that a later Windows cannot bring it in unnotic
 
 | What | Why, or what it waits for |
 | --- | --- |
-| Databases, mail archives (`.pst`), virtual disks and OneNote notebooks are synced like documents. A copy made while the program writes can be of no use, and two computers that both use one get second copies | To be decided: leave some out, and send the others only once they are closed |
-| A file that a program saves all the time makes a new version each time | To be decided: wait longer each time |
-| A shared Desktop shows one computer's shortcuts to programs on the others | To be decided |
-| Deletions from the server do not go to the recycle bin | To be decided for synced folders. The server's trash has them |
-| Fewer than 500 files that go from a synced folder, but most of what is in it, go without a question | To be decided: ask as well when it is more than half |
-| Metered networks and battery saver change nothing | To be decided |
-| Folders that Syncthing or Nextcloud already syncs are not recognised | To be decided: refuse them |
+| A file that a program saves all the time makes a new version each time | Decided: every save is sent, so that the server is never far behind |
+| Deletions from the server do not go to the recycle bin | Decided: they are deleted here at once. The server's trash has them, and very large deletions ask first |
 | A folder around a synced one cannot be renamed while the app runs. Windows refuses it, because the app watches the inner one | The person is told by Windows, and nothing is lost. The synced folder itself can be renamed, and the app then asks |
 | A long download into a synced folder starts again after a restart of the app | Slow, not harmful |
 | A disk is put back from an image while what the app remembers is on another disk | See [data-safety.md](data-safety.md), "Known and accepted" |

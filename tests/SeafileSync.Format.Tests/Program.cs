@@ -22,5 +22,6 @@ return await Harness.RunAsync(
     .. MovedTests.All,
     .. ItemTests.All,
     .. ChoiceTests.All,
+    .. ShortcutTests.All,
     .. OrdinaryFolders.All,
 ]);

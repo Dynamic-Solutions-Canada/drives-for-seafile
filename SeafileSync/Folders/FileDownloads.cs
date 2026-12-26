@@ -26,7 +26,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
     /// <summary>
     /// How much room downloads leave on the disk, in bytes. Windows itself gets into trouble when nothing at all is left.
     /// </summary>
-    public const long RoomKept = 100_000_000;
+    public const long RoomKept = 1_000_000_000;
 
     /// <summary>How many files to download side by side. For small ones most of the time goes into waiting for answers.</summary>
     private const int SideBySide = 4;

@@ -73,6 +73,7 @@ Only servers of the Professional edition have them. `RulesWatch` asks every 30 s
 ## Pausing, and what is not sent yet
 
 - **A pause holds back what happens by itself:** sending, receiving, new libraries, and downloads for "always keep on this device". Opening files and folders goes on, and so do locks, because they protect what waits here. A round that is going on stops where it is, which is safe anywhere, as after a crash. Signing out or removing a drive during a pause still sends the last changes first.
+- **A metered connection has the same effect,** unless the settings allow it to be used (`MeteredConnection`). Windows knows of mobile networks, and people can mark any other as metered. It ends by itself with the next connection. A pause of the person's own is shown first. The server is still asked every 30 seconds what is new, which takes very little.
 - **The list of what is not sent** is worked out each time from the synced tree and the folder (`LibrarySync.FindUnsentAsync`), like everything else that is shown. It only looks at folders in which something was noticed, so it may be asked every few seconds.
 
 ## Rules that protect files
@@ -91,8 +92,10 @@ Only servers of the Professional edition have them. `RulesWatch` asks every 30 s
 - **What moved to another library stays in the old one until the new one has it.**
 - **Something that cannot be shown is not something that was deleted.** Names Windows cannot hold are left out in one place, `FolderView`, and listed as hidden.
 - **An error is never an empty folder.** While the server cannot be reached, opening a folder that was never listed fails instead of showing nothing. Some programs hide that error and show it as empty.
-- **A synced folder belongs to the person.** No uninstall, sign-out or removal of drives deletes anything in it. A round that would empty it, or the server's side of it, stops and asks however few files there are, and so does one that would delete more than 500 on either side.
-- **The same folder is never synced by two programs at once.** One that OneDrive, the official Seafile program or this app has already is refused.
+- **A synced folder belongs to the person.** No uninstall, sign-out or removal of drives deletes anything in it. A round that would empty it, or the server's side of it, stops and asks however few files there are, and so does one that would delete more than 500 on either side, or more than half of what is in it.
+- **The same folder is not synced by two programs unnoticed.** One that OneDrive, the official Seafile program or this app has already is refused. For Syncthing, Nextcloud, ownCloud and Dropbox the app warns first and then allows it, and never sends what those programs keep for themselves (`OtherSyncProgram`).
+- **Files that programs change in place are sent only once they are closed:** databases, mail archives, OneNote notebooks and virtual disks (`LocalNames.IsSentOnceClosed`). A copy made in the middle of a change can be of no use.
+- **Two kinds of files stay on this PC unless the settings say otherwise** (`LeftOutRules`): those that end in `.tmp`, and shortcuts to programs on a synced desktop. A shortcut to a file, a folder or a website is sent. One that cannot be understood is sent too, so that nothing is left out by mistake.
 - **Links are never followed,** never sent, and never reported as errors. A server folder with the same name is never written through one.
 - **`desktop.ini`, `Thumbs.db` and `.DS_Store` stay out,** because every computer writes its own. So do the small files that programs put beside an open document, unfinished downloads of browsers and AutoCAD's automatic copies.
 - **What the server has stays synced,** also when its name is one that is left out. Leaving something out never deletes it.
@@ -125,10 +128,13 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | --- | --- | --- |
 | Looking for changes on the server | every 30 seconds | A change there shows up that much later at most |
 | Sending changes made here | after 2 seconds of quiet, 10 at most | |
-| Space on the disk that downloads leave free | 100 MB | An online file that does not fit is refused, and the Drives page says why until there is room |
-| Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back, also over a restart. The tray icon and the page of the drive or folder ask. In a synced folder this counts for deletions on the server too, and for emptying it with any number of files |
+| Space on the disk that downloads leave free | 1 GB | An online file that does not fit is refused, and the Drives page says why until there is room |
+| Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back, also over a restart. The tray icon and the page of the drive or folder ask. In a synced folder this counts for deletions on the server too |
+| Files deleted from a synced folder within 10 minutes, on either side | more than half of them, if that is at least 20 | The same question. Emptying the folder asks with any number of files |
 | A deletion that is still going on | until nothing is deleted for 1.5 seconds, at most 1 minute | That library's other changes wait too |
-| Files open in a program | sent up to 64 MB, once unchanged for 10 seconds | Larger ones are sent when they are closed |
+| Files open in a program | sent up to 64 MB, once unchanged for 10 seconds | Larger ones, databases, mail archives, notebooks and virtual disks are sent when they are closed. "Waiting changes" lists them until then |
+| A connection that Windows calls metered | not used, unless the settings allow it | Changes wait, and the tray icon and the Drives page say why. Files that are opened still download |
+| Shortcuts that are looked into | up to 1 MB | A larger one counts as an ordinary file |
 | One save | 200 files or 256 MB that the server does not have yet, and 5000 files or 4 GB in all | The rest follows in the next one, so that a large upload shows up bit by bit |
 | Files sent side by side | 6 in each library, those over 1 MB one at a time | |
 | Libraries synced side by side | 3 | One large upload does not hold up the others |
@@ -169,7 +175,7 @@ Files and folders that are only online do not go to the recycle bin when they ar
 
 | Place | What | When it goes away |
 | --- | --- | --- |
-| `%AppData%\DrivesForSeafile\settings.json` | Settings: language, theme, window position, until when syncing is paused | With the app |
+| `%AppData%\DrivesForSeafile\settings.json` | Settings: language, theme, window position, until when syncing is paused, and whether to use metered connections, send program shortcuts and send `.tmp` files | With the app |
 | `%AppData%\DrivesForSeafile\protected-accounts.dat` | Accounts: server, name, sign-in token, which drives are on, which folders are synced. Encrypted for the Windows user. The password is never kept | With the app |
 | `%AppData%\DrivesForSeafile\state-<account>.db` | The synced tree of every library, folder listings, and library tokens, the last encrypted for the Windows user | When signing out, and with the app |
 | `%AppData%\DrivesForSeafile\logs*` | Logs. Never a password or token; the details of an error can name a file | With the app |

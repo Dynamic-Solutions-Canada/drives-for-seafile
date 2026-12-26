@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using SeafileSync.Local;
 
 namespace SeafileSync.Sync;
 
@@ -9,7 +10,7 @@ namespace SeafileSync.Sync;
 /// </summary>
 /// <remarks>
 /// A file that is still being written, such as a download, must not be sent half done. So its contents have to be the same
-/// at two looks some time apart.
+/// at two looks some time apart. That is not enough for a database, which waits until it is closed.
 /// </remarks>
 /// <param name="clock">Tells the time.</param>
 public sealed class SettledContents(TimeProvider clock)
@@ -25,12 +26,12 @@ public sealed class SettledContents(TimeProvider clock)
     /// <summary>Looks at a file once more.</summary>
     /// <param name="path">The file.</param>
     /// <param name="size">How long it is.</param>
-    /// <param name="open">Opens it. Not called for a file that is too large.</param>
+    /// <param name="open">Opens it. Not called for a file that has to be closed first.</param>
     /// <returns>All of its contents, once they have settled. Null while it has to wait.</returns>
     /// <exception cref="IOException">The program lets nobody read it.</exception>
     public byte[]? Read(string path, long size, Func<Stream> open)
     {
-        if (size > LargestFile)
+        if (size > LargestFile || LocalNames.IsSentOnceClosed(Path.GetFileName(path)))
         {
             Forget(path);
             return null;

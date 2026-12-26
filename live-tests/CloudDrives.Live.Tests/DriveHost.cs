@@ -9,6 +9,7 @@ using SeafileSync.Drives;
 using SeafileSync.Folders;
 using SeafileSync.Http;
 using SeafileSync.Local;
+using SeafileSync.Sync;
 using SeafileSync.Web;
 
 namespace CloudDrives.Tests;
@@ -41,6 +42,9 @@ internal static class DriveHost
     private static volatile HashSet<string> _on = [DriveLayout.MainKey];
 
     private static volatile IReadOnlyList<FolderPair> _pairs = [];
+
+    /// <summary>Whether the drives are to believe that the connection is metered.</summary>
+    private static volatile bool _isMetered;
 
     public static async Task<int> RunAsync()
     {
@@ -78,6 +82,7 @@ internal static class DriveHost
                 IsOn = drive => _on.Contains(drive.Key),
                 Folders = () => _pairs,
                 BelieveGoneAfter = TimeSpan.FromSeconds(3),
+                IsMetered = () => _isMetered,
             };
 
             bool? keepDownloaded;
@@ -198,6 +203,18 @@ internal static class DriveHost
                     break;
                 case "resume":
                     drives.PauseUntil(null);
+                    break;
+                case "metered":
+                    _isMetered = command[1] == "on";
+                    drives.Refresh();
+                    break;
+                case "prefer":
+                    // Any of these words. What is not named is off, as it is at first.
+                    string[] wanted = command.Length < 2 ? [] : command[1].Split(' ');
+                    drives.Preferences = new SyncPreferences(new SyncChoices(wanted.Contains("temporary"), wanted.Contains("shortcuts")), wanted.Contains("metered"));
+                    break;
+                case "other":
+                    answer = Look(command[1], drives).OtherProgram ?? "(none)";
                     break;
                 case "unsent":
                     answer = string.Join('|', (await drives.FindUnsentAsync()).Select(file => $"{file.Place} {file.Item.Change} {file.Item.Reason}"));

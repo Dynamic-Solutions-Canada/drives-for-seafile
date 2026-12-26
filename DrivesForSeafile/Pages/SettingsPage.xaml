@@ -47,6 +47,30 @@
                 </StackPanel>
             </Border>
 
+            <TextBlock l10n:Localize.Text="settings.syncing" Style="{StaticResource SectionHeaderStyle}" />
+            <Border Style="{StaticResource CardBorderStyle}">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="4">
+                        <ToggleSwitch x:Name="MeteredSwitch" l10n:Localize.Header="settings.metered" l10n:Localize.OnContent="kit.settings.on" l10n:Localize.OffContent="kit.settings.off"
+                                      AutomationProperties.AutomationId="MeteredSwitch" />
+                        <TextBlock l10n:Localize.Text="settings.metered-note" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <StackPanel Spacing="4">
+                        <ToggleSwitch x:Name="ShortcutsSwitch" l10n:Localize.Header="settings.shortcuts" l10n:Localize.OnContent="kit.settings.on" l10n:Localize.OffContent="kit.settings.off"
+                                      AutomationProperties.AutomationId="ShortcutsSwitch" />
+                        <TextBlock l10n:Localize.Text="settings.shortcuts-note" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <StackPanel Spacing="4">
+                        <ToggleSwitch x:Name="TemporarySwitch" l10n:Localize.Header="settings.temporary" l10n:Localize.OnContent="kit.settings.on" l10n:Localize.OffContent="kit.settings.off"
+                                      AutomationProperties.AutomationId="TemporarySwitch" />
+                        <TextBlock l10n:Localize.Text="settings.temporary-note" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <TextBlock l10n:Localize.Text="settings.reset" Style="{StaticResource SectionHeaderStyle}" />
             <Border Style="{StaticResource CardBorderStyle}">
                 <kitc:ResetSetting x:Name="ResetRow" />

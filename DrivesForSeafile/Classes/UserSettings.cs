@@ -23,6 +23,18 @@ public sealed class UserSettings
     /// </summary>
     public DateTimeOffset? PausedUntil { get; set; }
 
+    /// <summary>
+    /// Whether to go on by itself while the connection to the internet costs by use, as over a phone. Files that are opened
+    /// always download.
+    /// </summary>
+    public bool SyncOnMeteredConnections { get; set; }
+
+    /// <summary>Whether to send shortcuts to programs from a synced desktop. On another PC the program is often missing.</summary>
+    public bool SyncProgramShortcuts { get; set; }
+
+    /// <summary>Whether to send files that end in .tmp.</summary>
+    public bool SyncTemporaryFiles { get; set; }
+
     /// <summary>Last normal position and size of the window.</summary>
     public WindowPlacement? Window { get; set; }
 }

@@ -41,7 +41,7 @@ internal sealed class LocalScan
     private readonly List<LocalNode> _nodes = [];
     private readonly List<SyncedItem> _missing = [];
     private readonly HashSet<long> _missingKeys = [];
-    private readonly IgnoreRules _ignored;
+    private readonly LeftOutRules _rules;
     private readonly HashSet<string> _leftOut = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly List<string> _unreadable = [];
@@ -53,9 +53,9 @@ internal sealed class LocalScan
     /// <summary>What <see cref="HasOwnAt"/> looks up. Made when it is first asked.</summary>
     private HashSet<string>? _own;
 
-    private LocalScan(SyncedTree synced, IgnoreRules ignored)
+    private LocalScan(SyncedTree synced, LeftOutRules rules)
     {
-        (_synced, _ignored) = (synced, ignored);
+        (_synced, _rules) = (synced, rules);
     }
 
     /// <summary>What was seen, each folder before what is in it.</summary>
@@ -90,10 +90,10 @@ internal sealed class LocalScan
     /// <param name="local">The folder on this computer.</param>
     /// <param name="synced">What both sides last agreed on.</param>
     /// <param name="folders">The folders in which something may have changed, or null for all of them.</param>
-    /// <param name="ignored">What to leave out of what is new. Nothing when null.</param>
-    public static LocalScan Run(ILocalFolder local, SyncedTree synced, IReadOnlyCollection<string>? folders, IgnoreRules? ignored = null)
+    /// <param name="rules">What to leave out of what is new. The usual when null.</param>
+    public static LocalScan Run(ILocalFolder local, SyncedTree synced, IReadOnlyCollection<string>? folders, LeftOutRules? rules = null)
     {
-        LocalScan scan = new(synced, ignored ?? IgnoreRules.None);
+        LocalScan scan = new(synced, rules ?? LeftOutRules.Usual);
 
         if (!local.IsListed(string.Empty))
         {
@@ -106,7 +106,7 @@ internal sealed class LocalScan
         {
             // Something is gone from one folder. Before that counts as a deletion, every other folder has to be
             // looked at, because it may only have been moved there.
-            scan = new LocalScan(synced, scan._ignored);
+            scan = new LocalScan(synced, scan._rules);
             scan.Walk(local, null);
         }
 
@@ -231,14 +231,8 @@ internal sealed class LocalScan
                 {
                     _byKey.Add(node.Synced.Key, node);
                 }
-                else if (item.Kind == LocalKind.File ? !LocalNames.IsToBeSent(item.Name) : !LocalNames.IsUsable(item.Name))
+                else if (_rules.Match(local, node.Path, item))
                 {
-                    passedOver.Add(node);
-                    continue;
-                }
-                else if (item.Key is null && item.Kind != LocalKind.Link && _ignored.Matches(node.Path, node.IsFolder))
-                {
-                    // Something that was synced before carries a key, and goes on being synced.
                     passedOver.Add(node);
                     continue;
                 }
@@ -274,7 +268,7 @@ internal sealed class LocalScan
     /// <summary>What was found in one folder.</summary>
     /// <param name="Known">What is known to be in it.</param>
     /// <param name="Unknown">What is in it that no key says anything about.</param>
-    /// <param name="PassedOver">What is in it that is not to be sent, because of its name or the library's rules.</param>
+    /// <param name="PassedOver">What is in it that is not to be sent, because of its name, the library's rules or what the person chose.</param>
     private sealed record FolderRead(IReadOnlyList<SyncedItem> Known, List<LocalNode> Unknown, List<LocalNode> PassedOver);
 
     /// <summary>Finds out what took the place of what is gone from a folder, once every folder was looked at.</summary>
