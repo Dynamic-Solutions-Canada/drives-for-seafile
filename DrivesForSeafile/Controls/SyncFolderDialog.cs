@@ -1,0 +1,218 @@
+using CloudDrives;
+using DrivesForSeafile.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using SeafileSync.Drives;
+using SeafileSync.Http;
+using SeafileSync.Web;
+using WinUIAppKit.Localization;
+
+namespace DrivesForSeafile.Controls;
+
+/// <summary>
+/// Asks what a folder of this computer is to be synced with. A library of the same name is suggested, or a new one, so that
+/// in most cases one click is enough.
+/// </summary>
+internal sealed class SyncFolderDialog
+{
+    /// <summary>One at a time: WinUI allows no second dialog in a window.</summary>
+    private static bool _isOpen;
+
+    private readonly ChosenFolder _folder;
+    private readonly string _name;
+    private readonly ContentDialog _dialog;
+    private readonly ComboBox _account = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox _library = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly CloudFolderList _place = new();
+    private readonly InfoBar _message = new() { IsClosable = false, IsOpen = false, Severity = InfoBarSeverity.Error };
+    private readonly ProgressBar _progress = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+
+    private SyncFolderDialog(FrameworkElement root, AccountService accounts, ChosenFolder folder, AccountSession? syncedBy)
+    {
+        _folder = folder;
+        _name = System.IO.Path.GetFileName(folder.Folder);
+
+        _account.Header = UiText.Get("sync-folder.account");
+        _account.ItemsSource = accounts.Sessions.Where(session => syncedBy is null || session == syncedBy).Select(session => new AccountChoice(session)).ToArray();
+        _account.Visibility = _account.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        _account.SelectedIndex = 0;
+        _library.Header = UiText.Get("sync-folder.library");
+        AutomationProperties.SetAutomationId(_library, "SyncLibraryBox");
+        _place.Failed += Show;
+
+        _dialog = new ContentDialog
+        {
+            XamlRoot = root.XamlRoot,
+            RequestedTheme = root.ActualTheme,
+            Title = UiText.Format("sync-folder.title", ("name", _name)),
+            PrimaryButtonText = UiText.Get("sync-folder.start"),
+            CloseButtonText = UiText.Get("kit.dialog.cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+            Content = new ScrollViewer
+            {
+                Content = new StackPanel
+                {
+                    Width = 420,
+                    Spacing = 12,
+                    Children =
+                    {
+                        _message,
+                        new StackPanel { Children = { new TextBlock { Text = UiText.Get("sync-folder.here") }, PageText.Caption(folder.Folder) } },
+                        _account,
+                        _library,
+                        _place,
+                        PageText.Caption(UiText.Get("sync-folder.combined")),
+                        _progress,
+                    },
+                },
+            },
+        };
+
+        ListLibraries();
+        _account.SelectionChanged += (_, _) => ListLibraries();
+        _library.SelectionChanged += async (_, _) => await ShowPlaceAsync();
+        _dialog.Opened += async (_, _) => await ShowPlaceAsync();
+        _dialog.PrimaryButtonClick += OnStart;
+    }
+
+    private AccountSession Session => ((AccountChoice)_account.SelectedItem).Session;
+
+    /// <summary>Asks, and starts syncing when the person agrees.</summary>
+    /// <param name="window">The window to ask in.</param>
+    /// <param name="accounts">The accounts to choose from.</param>
+    /// <param name="folder">The folder of this computer, which was found fit for it.</param>
+    /// <param name="syncedBy">The account that syncs it already and needs another place for it. Null for a new one.</param>
+    public static async Task ShowAsync(Window window, AccountService accounts, ChosenFolder folder, AccountSession? syncedBy)
+    {
+        if (_isOpen || accounts.Sessions.Count == 0 || window.Content is not FrameworkElement { XamlRoot: not null } root)
+        {
+            return;
+        }
+
+        SyncFolderDialog sync = new(root, accounts, folder, syncedBy);
+        void OnWindowClosed(object sender, WindowEventArgs args) => sync._dialog.Hide();
+        window.Closed += OnWindowClosed;
+        _isOpen = true;
+
+        try
+        {
+            await sync._dialog.ShowAsync();
+        }
+        finally
+        {
+            _isOpen = false;
+            window.Closed -= OnWindowClosed;
+        }
+    }
+
+    /// <summary>Why the server did not do something, in words.</summary>
+    internal static string Reason(SeafileException e) => e.Error is SeafileError.Offline or SeafileError.Busy or SeafileError.ServerFault
+        ? UiText.Get("sync-folder.offline")
+        : e.Reason is { } reason ? UiText.Format("share.server-says", ("reason", reason)) : UiText.Get("sync-folder.refused");
+
+    /// <summary>
+    /// Lists the libraries that the account may change. The person's own of the same name is chosen, and if there is none, a
+    /// new one.
+    /// </summary>
+    private void ListLibraries()
+    {
+        List<LibraryChoice> choices =
+        [
+            .. Session.Drives.SelectMany(drive => drive.Libraries
+                .Where(library => library.IsSupported && library.CanWrite)
+                .Select(library => new LibraryChoice(library, drive.Kind == DriveKind.Main ? library.Name : $"{Session.LabelOf(drive)} \u203A {library.Name}"))),
+        ];
+
+        bool isKnown = Session.Drives.Count > 0;
+        LibraryChoice? same = choices.FirstOrDefault(choice => choice.Text.Equals(_name, StringComparison.OrdinalIgnoreCase));
+
+        // Nothing is made for as long as it is not known whether there is one already.
+        if (same is null && isKnown)
+        {
+            same = new LibraryChoice(null, UiText.Format("sync-folder.new-library", ("name", _name)));
+            choices.Insert(0, same);
+        }
+
+        _library.ItemsSource = choices;
+        _library.SelectedItem = same;
+        _dialog.IsPrimaryButtonEnabled = isKnown;
+        Show(isKnown ? null : UiText.Get("sync-folder.no-libraries"));
+    }
+
+    private Task ShowPlaceAsync() => _place.ShowAsync(Session.Items, (_library.SelectedItem as LibraryChoice)?.Library);
+
+    private async void OnStart(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        // The button closes the dialog unless told otherwise before this method first waits.
+        ContentDialogButtonClickDeferral deferral = args.GetDeferral();
+        SetBusy(true);
+
+        try
+        {
+            args.Cancel = !await TryStartAsync();
+        }
+        finally
+        {
+            SetBusy(false);
+            deferral.Complete();
+        }
+    }
+
+    /// <returns>True when the folder is synced now, false when the dialog should stay open.</returns>
+    private async Task<bool> TryStartAsync()
+    {
+        if (_library.SelectedItem is not LibraryChoice choice)
+        {
+            return false;
+        }
+
+        try
+        {
+            string id = choice.Library?.Id ?? await Session.CreateLibraryAsync(_name);
+            Session.AddFolder(new SavedFolder
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Folder = _folder.Folder,
+                Identity = _folder.Identity,
+                LibraryId = id,
+                LibraryName = choice.Library?.Name ?? _name,
+                CloudPath = choice.Library is null ? string.Empty : _place.Path,
+            });
+            return true;
+        }
+        catch (SeafileException e)
+        {
+            NLog.LogManager.GetCurrentClassLogger().Info("A library could not be made for a folder: {0} {1}", e.Error, e.Message);
+            Show(Reason(e));
+            return false;
+        }
+    }
+
+    private void Show(string? problem)
+    {
+        _message.Message = problem ?? string.Empty;
+        _message.IsOpen = problem is not null;
+    }
+
+    private void SetBusy(bool isBusy)
+    {
+        _progress.Visibility = isBusy ? Visibility.Visible : Visibility.Collapsed;
+        _dialog.IsPrimaryButtonEnabled = !isBusy;
+        _account.IsEnabled = !isBusy;
+        _library.IsEnabled = !isBusy;
+        _place.IsHitTestVisible = !isBusy;
+    }
+
+    private sealed record AccountChoice(AccountSession Session)
+    {
+        public override string ToString() => AccountText.Title(Session);
+    }
+
+    /// <param name="Library">The library, or null for a new one.</param>
+    /// <param name="Text">What the list shows.</param>
+    private sealed record LibraryChoice(Library? Library, string Text)
+    {
+        public override string ToString() => Text;
+    }
+}

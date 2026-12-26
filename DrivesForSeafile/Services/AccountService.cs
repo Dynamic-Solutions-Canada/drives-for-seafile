@@ -125,6 +125,19 @@ public sealed class AccountService
         return left;
     }
 
+    /// <summary>The folders of this computer that are synced, for every account.</summary>
+    public IReadOnlyList<string> SyncedFolders => [.. _sessions.SelectMany(session => session.Folders).Select(folder => folder.Folder)];
+
+    /// <summary>Finds out whether a folder can be synced. It looks at the disk, so it is done away from the interface.</summary>
+    /// <param name="folder">The folder that the person chose.</param>
+    /// <param name="isSynced">Whether the folder is synced already, and only to be compared anew or with another place.</param>
+    public Task<ChosenFolder> LookAtAsync(string folder, bool isSynced = false)
+    {
+        string[] synced = [.. SyncedFolders.Where(other => !isSynced || !other.Equals(folder, StringComparison.OrdinalIgnoreCase))];
+        IReadOnlyList<AccountSession> sessions = _sessions;
+        return Task.Run(() => FolderPlace.Look(folder, synced, [.. sessions.SelectMany(session => session.DriveFolders)]));
+    }
+
     /// <summary>The folder in which the drives' folder is. See <see cref="SavedAccounts.DrivesPlace"/>.</summary>
     public string DrivesPlace => _store.DrivesPlace;
 
@@ -200,7 +213,7 @@ public sealed class AccountService
     {
         get
         {
-            if (_sessions.Any(session => session.Status == DrivesStatus.SignedOut || session.HasObstacles || session.HeldDeletions.Any()) || IsUnreadable)
+            if (_sessions.Any(session => session.Status == DrivesStatus.SignedOut || session.HasObstacles || session.HasFolderQuestions || session.HeldDeletions.Any()) || IsUnreadable)
             {
                 return TrayState.NeedsAttention;
             }

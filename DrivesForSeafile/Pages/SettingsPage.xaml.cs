@@ -64,7 +64,8 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        PlaceProblem problem = await Task.Run(() => DrivePlace.FindProblem(picked.Path));
+        IReadOnlyList<string> synced = _accounts.SyncedFolders;
+        PlaceProblem problem = await Task.Run(() => DrivePlace.FindProblem(picked.Path, synced));
 
         if (problem != PlaceProblem.None)
         {

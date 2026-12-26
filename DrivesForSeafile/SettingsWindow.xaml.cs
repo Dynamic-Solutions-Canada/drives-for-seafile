@@ -10,17 +10,19 @@ using WinUIAppKit.Windowing;
 namespace DrivesForSeafile;
 
 /// <summary>
-/// The window people see, hosted in the kit's <see cref="SettingsShell"/>: the accounts with their drives, what waits
-/// to be sent, Settings, Our other apps and About. One instance at a time.
+/// The window people see, hosted in the kit's <see cref="SettingsShell"/>: the accounts with their drives, the
+/// synced folders, what waits to be sent, Settings, Our other apps and About. One instance at a time.
 /// </summary>
 public sealed partial class SettingsWindow : Window
 {
     private const string DrivesTag = "drives";
+    private const string FoldersTag = "folders";
     private const string WaitingTag = "waiting";
 
     private static SettingsWindow? _instance;
 
     private readonly NavigationViewItem _drivesItem = new() { Tag = DrivesTag, Icon = new FontIcon { Glyph = "\uEDA2" } };
+    private readonly NavigationViewItem _foldersItem = new() { Tag = FoldersTag, Icon = new FontIcon { Glyph = "\uE8F7" } };
     private readonly NavigationViewItem _waitingItem = new() { Tag = WaitingTag, Icon = new FontIcon { Glyph = "\uE898" } };
 
     private SettingsWindow()
@@ -31,8 +33,10 @@ public sealed partial class SettingsWindow : Window
         Shell.Caption = AboutContent.ProductName;
         Shell.IconPngPath = App.IconPngPath;
         AutomationProperties.SetAutomationId(_drivesItem, "DrivesNavItem");
+        AutomationProperties.SetAutomationId(_foldersItem, "FoldersNavItem");
         AutomationProperties.SetAutomationId(_waitingItem, "WaitingNavItem");
         Shell.MenuItems.Add(_drivesItem);
+        Shell.MenuItems.Add(_foldersItem);
         Shell.MenuItems.Add(_waitingItem);
         Relabel();
         UiText.Changed += Relabel;
@@ -74,6 +78,7 @@ public sealed partial class SettingsWindow : Window
     private void Relabel()
     {
         _drivesItem.Content = UiText.Get("nav.drives");
+        _foldersItem.Content = UiText.Get("nav.folders");
         _waitingItem.Content = UiText.Get("nav.waiting");
     }
 
@@ -84,6 +89,7 @@ public sealed partial class SettingsWindow : Window
             SettingsShell.SettingsTag => (typeof(SettingsPage), null),
             SettingsShell.AboutTag => (typeof(AboutPage), AboutContent.Create()),
             SettingsShell.OtherAppsTag => (typeof(TechnicallyReal.Promo.PromotedAppsPage), null),
+            FoldersTag => (typeof(FoldersPage), null),
             WaitingTag => (typeof(WaitingPage), null),
             _ => (typeof(DrivesPage), (object?)null),
         };

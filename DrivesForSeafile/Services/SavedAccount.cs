@@ -29,6 +29,35 @@ public sealed class SavedAccount
 
     /// <summary>The drives the person turned on or off. A drive that is missing here has its default.</summary>
     public Dictionary<string, bool> DriveChoices { get; set; } = [];
+
+    /// <summary>
+    /// The folders of this computer that are synced. Replaced as a whole and never changed, because the drives read it on
+    /// another thread.
+    /// </summary>
+    public IReadOnlyList<SavedFolder> Folders { get; set; } = [];
+}
+
+/// <summary>A folder of this computer that is synced, as it is kept between runs. Members may be added but never renamed.</summary>
+public sealed record SavedFolder
+{
+    /// <summary>
+    /// Made up when syncing starts. What both sides agreed on is remembered by it, so a new one compares them from the start.
+    /// </summary>
+    public string Id { get; init; } = string.Empty;
+
+    /// <summary>The folder's full path.</summary>
+    public string Folder { get; init; } = string.Empty;
+
+    /// <summary>Tells the folder from another one that takes its place later.</summary>
+    public string Identity { get; init; } = string.Empty;
+
+    public string LibraryId { get; init; } = string.Empty;
+
+    /// <summary>What the library was called when it was chosen, for while the server cannot be asked.</summary>
+    public string LibraryName { get; init; } = string.Empty;
+
+    /// <summary>The folder in the library, with forward slashes. Empty for all of it.</summary>
+    public string CloudPath { get; init; } = string.Empty;
 }
 
 /// <summary>Everything in the protected file.</summary>

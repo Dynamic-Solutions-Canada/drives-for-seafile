@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using SeafileSync.Drives;
-using SeafileSync.Sync;
 using WinUIAppKit;
 using WinUIAppKit.Localization;
 using WinUIAppKit.Windowing;
@@ -90,7 +89,7 @@ public sealed partial class AccountSection : StackPanel
     /// </summary>
     private void ShowQuestions()
     {
-        LibraryState[] held = [.. Session.HeldDeletions];
+        LibraryState[] held = [.. Session.HeldDeletions.Where(library => !library.IsFolder)];
         string wanted = UiText.Locale + string.Join('\n', held.Select(library => $"{library.DriveKey}|{library.LibraryId}|{library.Name}"));
 
         if (wanted == _asked)
@@ -104,41 +103,8 @@ public sealed partial class AccountSection : StackPanel
 
         foreach (LibraryState library in held)
         {
-            _questions.Children.Add(Question(library));
+            _questions.Children.Add(QuestionBar.AskAboutDeletions(Session, library));
         }
-    }
-
-    private InfoBar Question(LibraryState library)
-    {
-        InfoBar question = new()
-        {
-            IsOpen = true,
-            IsClosable = false,
-            Severity = InfoBarSeverity.Warning,
-            Title = UiText.Format("deletions.title", ("count", LibrarySync.MostDeletions), ("name", library.Name)),
-            Message = UiText.Get("deletions.text"),
-        };
-
-        Button undo = new() { Content = UiText.Get("deletions.undo") };
-        undo.Click += async (_, _) =>
-        {
-            question.IsHitTestVisible = false;
-            await Session.UndoDeletionsAsync(library);
-            question.IsHitTestVisible = true;
-        };
-
-        Button allow = new() { Content = UiText.Get("deletions.allow") };
-        allow.Click += (_, _) =>
-        {
-            question.IsHitTestVisible = false;
-            Session.AllowDeletions(library);
-        };
-
-        StackPanel answers = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 16) };
-        answers.Children.Add(undo);
-        answers.Children.Add(allow);
-        question.Content = answers;
-        return question;
     }
 
     /// <summary>What there is to say about a drive, each thing once even when it is true for all of its libraries.</summary>
@@ -160,7 +126,7 @@ public sealed partial class AccountSection : StackPanel
 
         if (Session.Drives.Count == 0)
         {
-            _rows.Children.Add(Caption(UiText.Get(Session.Status == DrivesStatus.Connecting ? "account.loading" : "account.no-list")));
+            _rows.Children.Add(PageText.Caption(UiText.Get(Session.Status == DrivesStatus.Connecting ? "account.loading" : "account.no-list")));
         }
 
         foreach (Drive drive in Session.Drives)
@@ -202,11 +168,11 @@ public sealed partial class AccountSection : StackPanel
 
         StackPanel texts = new() { VerticalAlignment = VerticalAlignment.Center };
         texts.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
-        texts.Children.Add(Caption(AccountText.Contents(drive)));
+        texts.Children.Add(PageText.Caption(AccountText.Contents(drive)));
 
         foreach (string notice in Notices(drive))
         {
-            texts.Children.Add(Caption(notice));
+            texts.Children.Add(PageText.Caption(notice));
         }
 
         row.Children.Add(texts);
@@ -249,14 +215,6 @@ public sealed partial class AccountSection : StackPanel
         { IsDiskMissing: true } => null,
         { } obstacle => obstacle.Folder,
         _ => Session.FindLeftFolder(drive),
-    };
-
-    private static TextBlock Caption(string text) => new()
-    {
-        Text = text,
-        TextWrapping = TextWrapping.Wrap,
-        Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-        Opacity = 0.75,
     };
 
     private async void SignInAgain_Click(object sender, RoutedEventArgs e)

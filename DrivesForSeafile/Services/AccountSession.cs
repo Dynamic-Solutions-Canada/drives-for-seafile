@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using CloudDrives;
 using DrivesForSeafile.Classes;
 using SeafileSync.Drives;
+using SeafileSync.Folders;
 using SeafileSync.Http;
 using SeafileSync.Local;
 using SeafileSync.Web;
@@ -53,6 +54,7 @@ public sealed class AccountSession : IAsyncDisposable
             AccountName = saved.ServerId,
             LabelOf = LabelOf,
             IsOn = IsOn,
+            Folders = () => [.. saved.Folders.Select(PairOf)],
             PausedUntil = pausedUntil,
         });
         _drives.Changed += () => Changed?.Invoke();
@@ -75,8 +77,25 @@ public sealed class AccountSession : IAsyncDisposable
     /// <summary>The libraries in a drive that there is something to say about at the moment.</summary>
     public IEnumerable<LibraryState> StatesIn(Drive drive) => _drives.Libraries.Where(library => library.DriveKey == drive.Key);
 
-    /// <summary>Libraries in which so much was deleted here that the person has to agree before the server follows.</summary>
+    /// <summary>
+    /// Libraries in drives, and synced folders, in which so much was deleted here that the person has to agree before the
+    /// server follows.
+    /// </summary>
     public IEnumerable<LibraryState> HeldDeletions => _drives.Libraries.Where(library => library.HoldsDeletions);
+
+    /// <summary>The folders of this computer that are synced.</summary>
+    public IReadOnlyList<SavedFolder> Folders => Saved.Folders;
+
+    /// <summary>How a synced folder is doing. Null when there is nothing to say about it.</summary>
+    public LibraryState? StateOf(SavedFolder folder)
+    {
+        string key = PairOf(folder).StateKey;
+        return _drives.Libraries.FirstOrDefault(library => library.DriveKey == key);
+    }
+
+    /// <summary>Whether a synced folder waits for the person to do something.</summary>
+    public bool HasFolderQuestions => _drives.Libraries.Any(library => library.HoldsRemovals
+        || library.Trouble is LibraryTrouble.FolderMissing or LibraryTrouble.FolderReplaced or LibraryTrouble.CloudFolderGone or LibraryTrouble.DiskFull);
 
     /// <summary>Makes a connection to a server.</summary>
     public static SeafileHttp Connect(Uri server) => new(server, new ProductInfoHeaderValue(SettingsManager.DataFolderName, ShortVersion));
@@ -100,6 +119,31 @@ public sealed class AccountSession : IAsyncDisposable
         _store.Save();
         _drives.Refresh();
     }
+
+    /// <summary>Syncs another folder of this computer. It is compared with the server shortly after.</summary>
+    /// <param name="folder">The folder. If one with the same path is synced already, this one replaces it.</param>
+    public void AddFolder(SavedFolder folder) => SetFolders([.. Without(folder.Folder), folder]);
+
+    /// <summary>Stops syncing a folder. Everything stays as it is, here and on the server.</summary>
+    public void RemoveFolder(SavedFolder folder) => SetFolders([.. Without(folder.Folder)]);
+
+    /// <summary>Makes a new, empty library that belongs to the account.</summary>
+    /// <returns>Its ID.</returns>
+    /// <exception cref="SeafileException">The server refused, or could not be reached.</exception>
+    public Task<string> CreateLibraryAsync(string name) => _client.CreateLibraryAsync(name);
+
+    private IEnumerable<SavedFolder> Without(string path) =>
+        Saved.Folders.Where(folder => !folder.Folder.Equals(path, StringComparison.OrdinalIgnoreCase));
+
+    private void SetFolders(IReadOnlyList<SavedFolder> folders)
+    {
+        Saved.Folders = folders;
+        _store.Save();
+        _drives.Refresh();
+        Changed?.Invoke();
+    }
+
+    private static FolderPair PairOf(SavedFolder folder) => new(folder.Id, folder.Folder, folder.Identity, folder.LibraryId, folder.CloudPath);
 
     /// <summary>True once a drive that is on can be opened.</summary>
     public bool IsShown(Drive drive) => _drives.IsShown(drive.Key);
@@ -156,6 +200,18 @@ public sealed class AccountSession : IAsyncDisposable
 
     /// <summary>Shows again what was deleted here. The server still has it.</summary>
     public Task UndoDeletionsAsync(LibraryState library) => _drives.UndoDeletionsAsync(library.DriveKey, library.LibraryId);
+
+    /// <summary>Deletes in a synced folder what was deleted on the server.</summary>
+    public void AllowRemovals(LibraryState folder) => _drives.AllowRemovals(folder.DriveKey);
+
+    /// <summary>Keeps what was deleted on the server, and sends it there again.</summary>
+    public Task KeepRemovedAsync(LibraryState folder) => _drives.KeepRemovedAsync(folder.DriveKey);
+
+    /// <summary>
+    /// The folders that have to do with drives: the one new ones are made in, those that are shown, and those that files were
+    /// left in.
+    /// </summary>
+    internal IEnumerable<string> DriveFolders => [_drivesFolder, .. _drives.Folders, .. _state.GetDriveFolders()];
 
     /// <summary>
     /// Signs out: sends the last changes, takes every drive away, tells the server, and forgets what was remembered.

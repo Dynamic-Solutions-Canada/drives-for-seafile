@@ -2,6 +2,7 @@ using System.Globalization;
 using CloudDrives;
 using DrivesForSeafile.Classes;
 using SeafileSync.Drives;
+using SeafileSync.Folders;
 using SeafileSync.Http;
 using SeafileSync.Sync;
 using SeafileSync.Web;
@@ -18,6 +19,7 @@ internal static class AccountText
         TrayState.NeedsAttention when accounts.Sessions.Any(session => session.Status == DrivesStatus.SignedOut) || accounts.IsUnreadable =>
             UiText.Get("status.sign-in-needed"),
         TrayState.NeedsAttention when accounts.Sessions.Any(session => session.HeldDeletions.Any()) => UiText.Get("status.deletions-held"),
+        TrayState.NeedsAttention when accounts.Sessions.Any(session => session.HasFolderQuestions) => UiText.Get("status.folder-question"),
         TrayState.NeedsAttention => UiText.Get("status.drive-not-shown"),
         TrayState.Offline => UiText.Get("status.offline"),
         TrayState.Paused => Paused(),
@@ -104,11 +106,32 @@ internal static class AccountText
         LibraryTrouble.Gone => UiText.Get("library.gone"),
         LibraryTrouble.WebsiteOnly => UiText.Format("library.website-only", ("name", library.Name)),
         LibraryTrouble.LeftBehind => UiText.Format("library.left-behind", ("name", library.Name)),
+        LibraryTrouble.DiskFull => UiText.Format("folder.disk-full", ("name", library.Name)),
         LibraryTrouble.Other => UiText.Format("library.trouble", ("name", library.Name)),
         _ when library.NotAllowed > 0 => UiText.Plural("library.kept", library.NotAllowed, ("name", library.Name)),
         _ when library.Waiting > 0 => UiText.Plural("library.waiting", library.Waiting, ("name", library.Name)),
         _ => null,
     };
+
+    /// <summary>Where on the server a synced folder's files are, such as "Documents \u203A Letters".</summary>
+    /// <param name="library">The library's name.</param>
+    /// <param name="path">The folder in it, with forward slashes. Empty for all of it.</param>
+    public static string CloudPlace(string library, string path) =>
+        string.Join(" \u203A ", path.Split('/', StringSplitOptions.RemoveEmptyEntries).Prepend(library));
+
+    /// <summary>Why a folder of this computer cannot be synced, and what to do about it.</summary>
+    public static string FolderProblem(FolderProblem problem) => UiText.Get(problem switch
+    {
+        SeafileSync.Folders.FolderProblem.Missing => "place.missing",
+        SeafileSync.Folders.FolderProblem.NotFixed => "folder.not-fixed",
+        SeafileSync.Folders.FolderProblem.WrongFormat => "folder.wrong-format",
+        SeafileSync.Folders.FolderProblem.InCloud => "folder.in-cloud",
+        SeafileSync.Folders.FolderProblem.InOfficialProgram => "folder.in-official",
+        SeafileSync.Folders.FolderProblem.AlreadySynced => "folder.already",
+        SeafileSync.Folders.FolderProblem.HoldsDrives => "folder.holds-drives",
+        SeafileSync.Folders.FolderProblem.NotPersonal => "folder.not-personal",
+        _ => "folder.not-allowed",
+    });
 
     /// <summary>Why a drive is not shown, and what to do about it.</summary>
     public static string Obstacle(DriveObstacle obstacle) =>
@@ -121,6 +144,7 @@ internal static class AccountText
         CloudDrives.PlaceProblem.NotFixed => "place.not-fixed",
         CloudDrives.PlaceProblem.WrongFormat => "place.wrong-format",
         CloudDrives.PlaceProblem.InOtherCloud => "place.other-cloud",
+        CloudDrives.PlaceProblem.InSyncedFolder => "place.synced",
         _ => "place.not-allowed",
     });
 

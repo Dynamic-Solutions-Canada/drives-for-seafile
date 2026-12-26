@@ -1,4 +1,5 @@
 using CloudDrives;
+using DrivesForSeafile.Controls;
 using DrivesForSeafile.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -117,7 +118,7 @@ public sealed partial class WaitingPage : Page, ILivePage
 
         if (files.Length > MostShown)
         {
-            Rows.Children.Add(Caption(UiText.Plural("waiting.more", files.Length - MostShown)));
+            Rows.Children.Add(PageText.Caption(UiText.Plural("waiting.more", files.Length - MostShown)));
         }
     }
 
@@ -126,14 +127,6 @@ public sealed partial class WaitingPage : Page, ILivePage
     {
         TextBlock place = new() { Text = file.Place.Replace("/", " \u203A ", StringComparison.Ordinal), TextWrapping = TextWrapping.Wrap };
         ToolTipService.SetToolTip(place, file.FullPath);
-        return new StackPanel { Children = { place, Caption(text) } };
+        return new StackPanel { Children = { place, PageText.Caption(text) } };
     }
-
-    private static TextBlock Caption(string text) => new()
-    {
-        Text = text,
-        TextWrapping = TextWrapping.Wrap,
-        Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-        Opacity = 0.75,
-    };
 }
