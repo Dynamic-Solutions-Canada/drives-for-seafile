@@ -18,16 +18,6 @@ namespace DrivesForSeafile.Pages;
 /// </summary>
 public sealed partial class FoldersPage : Page, ILivePage
 {
-    /// <summary>The folders that OneDrive offers too.</summary>
-    private static readonly Environment.SpecialFolder[] Usual =
-    [
-        Environment.SpecialFolder.DesktopDirectory,
-        Environment.SpecialFolder.MyDocuments,
-        Environment.SpecialFolder.MyPictures,
-        Environment.SpecialFolder.MyVideos,
-        Environment.SpecialFolder.MyMusic,
-    ];
-
     private readonly AccountService _accounts = MainWindow.Accounts;
 
     /// <summary>What the page was built from. It is only rebuilt when this changes, so that a button keeps the focus.</summary>
@@ -117,7 +107,7 @@ public sealed partial class FoldersPage : Page, ILivePage
     private static IEnumerable<string> FindSuggested(IEnumerable<string> synced)
     {
         HashSet<string> taken = new(synced, StringComparer.OrdinalIgnoreCase);
-        return Usual.Select(Environment.GetFolderPath).Where(folder => folder.Length > 0 && !taken.Contains(folder) && Directory.Exists(folder)).Distinct();
+        return UsualFolders.All.Select(Environment.GetFolderPath).Where(folder => folder.Length > 0 && !taken.Contains(folder) && Directory.Exists(folder)).Distinct();
     }
 
     /// <summary>A synced folder: where it is, what it is synced with, how it is doing, and what can be done with it.</summary>
@@ -181,8 +171,8 @@ public sealed partial class FoldersPage : Page, ILivePage
     private static string? NoticeAbout(LibraryState state) => state.Trouble switch
     {
         LibraryTrouble.FolderMissing => UiText.Get("folder.missing"),
-        LibraryTrouble.Gone => UiText.Get("folder.gone"),
-        LibraryTrouble.FolderReplaced or LibraryTrouble.CloudFolderGone => null,
+        LibraryTrouble.FolderReplaced or LibraryTrouble.FolderMoved or LibraryTrouble.CloudFolderGone or LibraryTrouble.Gone => null,
+        LibraryTrouble.None when state.IsReadOnly => UiText.Get("folder.read-only"),
         _ => AccountText.Notice(state),
     };
 
@@ -198,7 +188,7 @@ public sealed partial class FoldersPage : Page, ILivePage
             yield return QuestionBar.Ask(
                 UiText.Format("folder.removals-title", ("name", state.Name)),
                 UiText.Get("folder.removals"),
-                (UiText.Get("folder.removals-keep"), () => session.KeepRemovedAsync(state)),
+                (UiText.Get("folder.removals-keep"), () => QuestionBar.Try(session.KeepRemovedAsync(state))),
                 (UiText.Get("folder.removals-allow"), () => QuestionBar.Do(() => session.AllowRemovals(state))));
         }
 
@@ -207,17 +197,26 @@ public sealed partial class FoldersPage : Page, ILivePage
             yield return QuestionBar.Ask(
                 UiText.Format("folder.replaced-title", ("name", state.Name)),
                 UiText.Get("folder.replaced"),
-                (UiText.Get("folder.replaced-use"), () => UseReplacedAsync(session, folder)),
-                (UiText.Get("folder.stop"), () => StopAsync(session, folder)));
+                (UiText.Get("folder.replaced-use"), () => QuestionBar.Try(UseReplacedAsync(session, folder))),
+                (UiText.Get("folder.stop"), () => QuestionBar.Try(StopAsync(session, folder))));
         }
 
-        if (state.Trouble == LibraryTrouble.CloudFolderGone)
+        if (state.Trouble == LibraryTrouble.FolderMoved)
+        {
+            yield return QuestionBar.Ask(
+                UiText.Format("folder.moved-title", ("name", state.Name)),
+                UiText.Get("folder.moved"),
+                (UiText.Get("folder.stop"), () => QuestionBar.Try(StopAsync(session, folder))),
+                (UiText.Get("folder.moved-keep"), () => QuestionBar.Do(() => KeepHere(session, folder))));
+        }
+
+        if (state.Trouble is LibraryTrouble.CloudFolderGone or LibraryTrouble.Gone)
         {
             yield return QuestionBar.Ask(
                 UiText.Format("folder.cloud-gone-title", ("name", state.Name)),
-                UiText.Format("folder.cloud-gone", ("place", PlaceOf(session, folder))),
-                (UiText.Get("folder.cloud-gone-choose"), () => AddAsync(folder.Folder, session)),
-                (UiText.Get("folder.stop"), () => StopAsync(session, folder)));
+                state.Trouble == LibraryTrouble.Gone ? UiText.Get("folder.gone") : UiText.Format("folder.cloud-gone", ("place", PlaceOf(session, folder))),
+                (UiText.Get("folder.cloud-gone-choose"), () => QuestionBar.Try(AddAsync(folder.Folder, (session, folder)))),
+                (UiText.Get("folder.stop"), () => QuestionBar.Try(StopAsync(session, folder))));
         }
     }
 
@@ -230,31 +229,46 @@ public sealed partial class FoldersPage : Page, ILivePage
 
     private async void Add_Click(object sender, RoutedEventArgs e)
     {
-        if (SettingsWindow.Instance is { } window && await new FolderPicker(window.AppWindow.Id).PickSingleFolderAsync() is { } picked)
+        try
         {
-            await AddAsync(picked.Path);
+            if (SettingsWindow.Instance is { } window && await new FolderPicker(window.AppWindow.Id).PickSingleFolderAsync() is { } picked)
+            {
+                await AddAsync(picked.Path);
+            }
+        }
+        catch (Exception exception)
+        {
+            // Nothing was chosen then, and the page is still there to try again.
+            NLog.LogManager.GetCurrentClassLogger().Warn(exception, "A folder could not be chosen");
         }
     }
 
     /// <summary>Has the person choose what to sync a folder with, if the folder is fit for it.</summary>
     /// <param name="folder">The folder of this computer.</param>
-    /// <param name="syncedBy">The account that syncs it already and needs another place for it. Null for a new one.</param>
-    private async Task AddAsync(string folder, AccountSession? syncedBy = null)
+    /// <param name="before">How it is synced already, and by which account, when it needs another place. Null for a new one.</param>
+    private async Task AddAsync(string folder, (AccountSession Session, SavedFolder Folder)? before = null)
     {
-        if (SettingsWindow.Instance is not { } window || await LookAtAsync(window, folder, syncedBy is not null) is not { } chosen)
+        if (SettingsWindow.Instance is not { } window || await LookAtAsync(window, folder, before is not null) is not { } chosen)
         {
             return;
         }
 
-        await SyncFolderDialog.ShowAsync(window, _accounts, chosen, syncedBy);
+        await SyncFolderDialog.ShowAsync(window, _accounts, chosen, before);
     }
+
+    /// <summary>
+    /// Goes on with a folder although Windows no longer uses it as the person's Documents or the like. Both sides are compared
+    /// afresh, so that nothing that was moved away meanwhile is deleted on the server.
+    /// </summary>
+    private static void KeepHere(AccountSession session, SavedFolder folder) =>
+        session.AddFolder(folder with { Id = Guid.NewGuid().ToString("N"), UsualFolder = null }, folder);
 
     /// <summary>Goes on with the folder that is now in the place of the chosen one, as if it had just been added.</summary>
     private async Task UseReplacedAsync(AccountSession session, SavedFolder folder)
     {
         if (SettingsWindow.Instance is { } window && await LookAtAsync(window, folder.Folder, isSynced: true) is { } chosen)
         {
-            session.AddFolder(folder with { Id = Guid.NewGuid().ToString("N"), Folder = chosen.Folder, Identity = chosen.Identity });
+            session.AddFolder(folder with { Id = Guid.NewGuid().ToString("N"), Folder = chosen.Folder, Identity = chosen.Identity, UsualFolder = chosen.UsualFolder }, folder);
         }
     }
 

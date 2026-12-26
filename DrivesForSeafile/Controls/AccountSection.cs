@@ -212,8 +212,8 @@ public sealed partial class AccountSection : StackPanel
     /// <summary>The folder a drive is not shown from and that the person should look at. Null when there is none.</summary>
     private string? FindFolderToShow(Drive drive) => Session.FindObstacle(drive) switch
     {
-        { IsDiskMissing: true } => null,
-        { } obstacle => obstacle.Folder,
+        { Kind: DriveObstacleKind.InTheWay or DriveObstacleKind.Moved } obstacle => obstacle.Folder,
+        not null => null,
         _ => Session.FindLeftFolder(drive),
     };
 

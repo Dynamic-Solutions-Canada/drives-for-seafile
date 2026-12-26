@@ -20,6 +20,7 @@ internal sealed class SyncFolderDialog
     private static bool _isOpen;
 
     private readonly ChosenFolder _folder;
+    private readonly SavedFolder? _before;
     private readonly string _name;
     private readonly ContentDialog _dialog;
     private readonly ComboBox _account = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -28,13 +29,13 @@ internal sealed class SyncFolderDialog
     private readonly InfoBar _message = new() { IsClosable = false, IsOpen = false, Severity = InfoBarSeverity.Error };
     private readonly ProgressBar _progress = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed };
 
-    private SyncFolderDialog(FrameworkElement root, AccountService accounts, ChosenFolder folder, AccountSession? syncedBy)
+    private SyncFolderDialog(FrameworkElement root, AccountService accounts, ChosenFolder folder, (AccountSession Session, SavedFolder Folder)? before)
     {
-        _folder = folder;
+        (_folder, _before) = (folder, before?.Folder);
         _name = System.IO.Path.GetFileName(folder.Folder);
 
         _account.Header = UiText.Get("sync-folder.account");
-        _account.ItemsSource = accounts.Sessions.Where(session => syncedBy is null || session == syncedBy).Select(session => new AccountChoice(session)).ToArray();
+        _account.ItemsSource = accounts.Sessions.Where(session => before is null || session == before.Value.Session).Select(session => new AccountChoice(session)).ToArray();
         _account.Visibility = _account.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         _account.SelectedIndex = 0;
         _library.Header = UiText.Get("sync-folder.library");
@@ -82,15 +83,15 @@ internal sealed class SyncFolderDialog
     /// <param name="window">The window to ask in.</param>
     /// <param name="accounts">The accounts to choose from.</param>
     /// <param name="folder">The folder of this computer, which was found fit for it.</param>
-    /// <param name="syncedBy">The account that syncs it already and needs another place for it. Null for a new one.</param>
-    public static async Task ShowAsync(Window window, AccountService accounts, ChosenFolder folder, AccountSession? syncedBy)
+    /// <param name="before">How it is synced already, and by which account, when it needs another place. Null for a new one.</param>
+    public static async Task ShowAsync(Window window, AccountService accounts, ChosenFolder folder, (AccountSession Session, SavedFolder Folder)? before)
     {
         if (_isOpen || accounts.Sessions.Count == 0 || window.Content is not FrameworkElement { XamlRoot: not null } root)
         {
             return;
         }
 
-        SyncFolderDialog sync = new(root, accounts, folder, syncedBy);
+        SyncFolderDialog sync = new(root, accounts, folder, before);
         void OnWindowClosed(object sender, WindowEventArgs args) => sync._dialog.Hide();
         window.Closed += OnWindowClosed;
         _isOpen = true;
@@ -167,24 +168,36 @@ internal sealed class SyncFolderDialog
             return false;
         }
 
+        // As they are now: the server can take a while to answer.
+        AccountSession session = Session;
+        string path = choice.Library is null ? string.Empty : _place.Path;
+
         try
         {
-            string id = choice.Library?.Id ?? await Session.CreateLibraryAsync(_name);
-            Session.AddFolder(new SavedFolder
+            string id = choice.Library?.Id ?? await session.CreateLibraryAsync(_name);
+            session.AddFolder(new SavedFolder
             {
                 Id = Guid.NewGuid().ToString("N"),
                 Folder = _folder.Folder,
                 Identity = _folder.Identity,
+                UsualFolder = _folder.UsualFolder,
                 LibraryId = id,
                 LibraryName = choice.Library?.Name ?? _name,
-                CloudPath = choice.Library is null ? string.Empty : _place.Path,
-            });
+                CloudPath = path,
+            }, _before);
             return true;
         }
         catch (SeafileException e)
         {
             NLog.LogManager.GetCurrentClassLogger().Info("A library could not be made for a folder: {0} {1}", e.Error, e.Message);
             Show(Reason(e));
+            return false;
+        }
+        catch (Exception e)
+        {
+            // For example because the account was signed out meanwhile. The dialog stays, and says that it did not work.
+            NLog.LogManager.GetCurrentClassLogger().Warn(e, "A folder could not be synced");
+            Show(UiText.Get("sync-folder.failed"));
             return false;
         }
     }

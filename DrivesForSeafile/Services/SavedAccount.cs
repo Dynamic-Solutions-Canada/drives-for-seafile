@@ -51,6 +51,9 @@ public sealed record SavedFolder
     /// <summary>Tells the folder from another one that takes its place later.</summary>
     public string Identity { get; init; } = string.Empty;
 
+    /// <summary>Which of the person's usual folders it was when it was chosen, or null. See <see cref="CloudDrives.UsualFolders"/>.</summary>
+    public string? UsualFolder { get; init; }
+
     public string LibraryId { get; init; } = string.Empty;
 
     /// <summary>What the library was called when it was chosen, for while the server cannot be asked.</summary>

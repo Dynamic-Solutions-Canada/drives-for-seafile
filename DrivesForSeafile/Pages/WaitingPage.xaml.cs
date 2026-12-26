@@ -92,9 +92,10 @@ public sealed partial class WaitingPage : Page, ILivePage
         UnsentReason.NeedsAnswer => 0,
         UnsentReason.NoSpace => 1,
         UnsentReason.NotAllowed => 2,
-        UnsentReason.InUse => 3,
-        UnsentReason.Sending => 4,
-        _ => 5,
+        UnsentReason.Unreadable => 3,
+        UnsentReason.InUse => 4,
+        UnsentReason.Sending => 5,
+        _ => 6,
     };
 
     private void Show((UnsentFile File, string Text)[] files)

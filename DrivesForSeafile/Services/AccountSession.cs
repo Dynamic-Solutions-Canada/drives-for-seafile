@@ -95,7 +95,8 @@ public sealed class AccountSession : IAsyncDisposable
 
     /// <summary>Whether a synced folder waits for the person to do something.</summary>
     public bool HasFolderQuestions => _drives.Libraries.Any(library => library.HoldsRemovals
-        || library.Trouble is LibraryTrouble.FolderMissing or LibraryTrouble.FolderReplaced or LibraryTrouble.CloudFolderGone or LibraryTrouble.DiskFull);
+        || library.Trouble is LibraryTrouble.FolderMissing or LibraryTrouble.FolderReplaced or LibraryTrouble.FolderMoved or LibraryTrouble.CloudFolderGone or LibraryTrouble.DiskFull
+        || library is { IsFolder: true, Trouble: LibraryTrouble.Gone });
 
     /// <summary>Makes a connection to a server.</summary>
     public static SeafileHttp Connect(Uri server) => new(server, new ProductInfoHeaderValue(SettingsManager.DataFolderName, ShortVersion));
@@ -122,7 +123,9 @@ public sealed class AccountSession : IAsyncDisposable
 
     /// <summary>Syncs another folder of this computer. It is compared with the server shortly after.</summary>
     /// <param name="folder">The folder. If one with the same path is synced already, this one replaces it.</param>
-    public void AddFolder(SavedFolder folder) => SetFolders([.. Without(folder.Folder), folder]);
+    /// <param name="before">How it was synced until now, which ends. Its path can have led elsewhere. Null for a new one.</param>
+    public void AddFolder(SavedFolder folder, SavedFolder? before = null) =>
+        SetFolders([.. Without(folder.Folder).Where(other => other.Id != before?.Id), folder]);
 
     /// <summary>Stops syncing a folder. Everything stays as it is, here and on the server.</summary>
     public void RemoveFolder(SavedFolder folder) => SetFolders([.. Without(folder.Folder)]);
@@ -143,7 +146,7 @@ public sealed class AccountSession : IAsyncDisposable
         Changed?.Invoke();
     }
 
-    private static FolderPair PairOf(SavedFolder folder) => new(folder.Id, folder.Folder, folder.Identity, folder.LibraryId, folder.CloudPath);
+    private static FolderPair PairOf(SavedFolder folder) => new(folder.Id, folder.Folder, folder.Identity, folder.LibraryId, folder.CloudPath) { UsualFolder = folder.UsualFolder };
 
     /// <summary>True once a drive that is on can be opened.</summary>
     public bool IsShown(Drive drive) => _drives.IsShown(drive.Key);
@@ -165,6 +168,9 @@ public sealed class AccountSession : IAsyncDisposable
     /// <inheritdoc cref="AccountDrives.IsDiskShort"/>
     public bool IsDiskShort => _drives.IsDiskShort;
 
+    /// <inheritdoc cref="AccountDrives.IsNotSecure"/>
+    public bool IsNotSecure => _drives.IsNotSecure;
+
     /// <summary>Whether a drive waits for the person to do something.</summary>
     public bool HasObstacles => _drives.HasObstacles;
 
@@ -178,7 +184,8 @@ public sealed class AccountSession : IAsyncDisposable
     /// Whether changes made here wait for something that may take longer than the usual moment, such as a file being closed.
     /// </summary>
     public bool HasWaitingChanges => _drives.Libraries.Any(library =>
-        library.Waiting > 0 || library.NotAllowed > 0 || library.Trouble is LibraryTrouble.NoSpace or LibraryTrouble.NotAllowed);
+        library.Waiting > 0 || library.NotAllowed > 0 || library.NotDownloaded > 0
+        || library.Trouble is LibraryTrouble.NoSpace or LibraryTrouble.NotAllowed or LibraryTrouble.Damaged or LibraryTrouble.WebsiteOnly or LibraryTrouble.Other);
 
     /// <summary>Asks the server about single files and folders: links to share them, pictures, and pages on the website.</summary>
     public ItemClient Items { get; }

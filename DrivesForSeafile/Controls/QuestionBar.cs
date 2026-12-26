@@ -13,8 +13,11 @@ internal static class QuestionBar
     /// <summary>Asks something.</summary>
     /// <param name="title">What happened.</param>
     /// <param name="text">What it means, and the question.</param>
-    /// <param name="answers">What each button says and does. The safest comes first. No button works while one is at it.</param>
-    public static InfoBar Ask(string title, string text, params (string Text, Func<Task> Act)[] answers)
+    /// <param name="answers">
+    /// What each button says and does, and whether that settled the question. The safest comes first. No button works while one
+    /// is at it, nor after the question was settled: the bar goes once the new state is known.
+    /// </param>
+    public static InfoBar Ask(string title, string text, params (string Text, Func<Task<bool>> Act)[] answers)
     {
         InfoBar question = new()
         {
@@ -27,21 +30,25 @@ internal static class QuestionBar
 
         StackPanel buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 16) };
 
-        foreach ((string answer, Func<Task> act) in answers)
+        foreach ((string answer, Func<Task<bool>> act) in answers)
         {
             Button button = new() { Content = answer };
             button.Click += async (_, _) =>
             {
-                buttons.IsHitTestVisible = false;
+                Enable(buttons, false);
+                bool isSettled = false;
 
                 try
                 {
-                    await act();
+                    isSettled = await act();
                 }
-                finally
+                catch (Exception e)
                 {
-                    buttons.IsHitTestVisible = true;
+                    // Nothing was decided, so the question stays, and a fault in it must not end the app.
+                    NLog.LogManager.GetCurrentClassLogger().Warn(e, "An answer could not be carried out");
                 }
+
+                Enable(buttons, !isSettled);
             };
             buttons.Children.Add(button);
         }
@@ -58,13 +65,29 @@ internal static class QuestionBar
             ? UiText.Format("folder.emptied-title", ("name", library.Name))
             : UiText.Format("deletions.title", ("count", LibrarySync.MostDeletions), ("name", library.Name)),
         UiText.Get("deletions.text"),
-        (UiText.Get("deletions.undo"), () => session.UndoDeletionsAsync(library)),
+        (UiText.Get("deletions.undo"), () => Try(session.UndoDeletionsAsync(library))),
         (UiText.Get("deletions.allow"), () => Do(() => session.AllowDeletions(library))));
 
-    /// <summary>Makes something that is over at once into an answer.</summary>
-    public static Task Do(Action act)
+    /// <summary>An answer that is over at once and settles the question.</summary>
+    public static Task<bool> Do(Action act)
     {
         act();
-        return Task.CompletedTask;
+        return Task.FromResult(true);
+    }
+
+    /// <summary>An answer that may not be possible now. The question then stays, and can be answered again.</summary>
+    public static async Task<bool> Try(Task attempt)
+    {
+        await attempt;
+        return false;
+    }
+
+    /// <summary>The buttons themselves are turned off, because the keyboard would still reach ones that only ignore the mouse.</summary>
+    private static void Enable(StackPanel buttons, bool isEnabled)
+    {
+        foreach (Button button in buttons.Children.OfType<Button>())
+        {
+            button.IsEnabled = isEnabled;
+        }
     }
 }

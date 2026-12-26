@@ -59,6 +59,10 @@ internal sealed partial class CloudFolderList : StackPanel
     {
         (_items, _library) = (items, library);
         Path = string.Empty;
+
+        // Until the server answers, nothing of the library before may be left to choose from.
+        Show([]);
+        _empty.Text = string.Empty;
         Visibility = library is null ? Visibility.Collapsed : Visibility.Visible;
         await GoAsync(string.Empty);
     }
@@ -97,7 +101,7 @@ internal sealed partial class CloudFolderList : StackPanel
 
     private void Show(IReadOnlyList<string> folders)
     {
-        _place.Text = Path.Length == 0 ? UiText.Get("sync-folder.whole") : AccountText.CloudPlace(_library!.Name, Path);
+        _place.Text = Path.Length == 0 || _library is null ? UiText.Get("sync-folder.whole") : AccountText.CloudPlace(_library.Name, Path);
         _up.IsEnabled = Path.Length > 0;
         _folders.ItemsSource = folders;
         _folders.Visibility = folders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -110,10 +114,15 @@ internal sealed partial class CloudFolderList : StackPanel
     {
         string name = _name.Text.Trim();
 
-        if (_items is null || _library is null || name.Length == 0)
+        if (_items is not { } items || _library is not { } library || name.Length == 0)
         {
             return;
         }
+
+        // The person can go to another folder or library while the server is asked, and the new one belongs into this.
+        string place = Path;
+        string path = Inside(name);
+        int asked = _asked;
 
         _naming.Hide();
 
@@ -127,16 +136,19 @@ internal sealed partial class CloudFolderList : StackPanel
         try
         {
             // The server would choose another name by itself, so it is asked first.
-            if (await _items.IsTakenAsync(_library.Id, Path, name))
+            if (await items.IsTakenAsync(library.Id, place, name))
             {
                 Failed?.Invoke(UiText.Get("sync-folder.name-taken"));
                 return;
             }
 
-            string path = Inside(name);
-            await _items.CreateFolderAsync(_library.Id, path);
+            await items.CreateFolderAsync(library.Id, path);
             _name.Text = string.Empty;
-            await GoAsync(path);
+
+            if (asked == _asked)
+            {
+                await GoAsync(path);
+            }
         }
         catch (SeafileException e)
         {

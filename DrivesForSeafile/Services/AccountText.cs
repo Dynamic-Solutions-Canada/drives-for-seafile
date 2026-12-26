@@ -45,6 +45,7 @@ internal static class AccountText
             UnsentChange.Added => "waiting.added",
             UnsentChange.Edited => "waiting.edited",
             UnsentChange.Moved => "waiting.moved",
+            UnsentChange.Unknown => "waiting.unknown",
             _ => "waiting.deleted",
         });
 
@@ -54,6 +55,7 @@ internal static class AccountText
             UnsentReason.NotAllowed => "waiting.not-allowed",
             UnsentReason.NoSpace => "waiting.no-space",
             UnsentReason.InUse => "waiting.in-use",
+            UnsentReason.Unreadable => "waiting.unreadable",
             _ when status is DrivesStatus.Offline or DrivesStatus.Connecting => "waiting.offline",
             _ when status == DrivesStatus.SignedOut => "waiting.signed-out",
             _ when status == DrivesStatus.Paused => "waiting.paused",
@@ -109,6 +111,7 @@ internal static class AccountText
         LibraryTrouble.DiskFull => UiText.Format("folder.disk-full", ("name", library.Name)),
         LibraryTrouble.Other => UiText.Format("library.trouble", ("name", library.Name)),
         _ when library.NotAllowed > 0 => UiText.Plural("library.kept", library.NotAllowed, ("name", library.Name)),
+        _ when library.NotDownloaded > 0 => UiText.Plural("library.not-downloaded", library.NotDownloaded, ("name", library.Name)),
         _ when library.Waiting > 0 => UiText.Plural("library.waiting", library.Waiting, ("name", library.Name)),
         _ => null,
     };
@@ -135,7 +138,15 @@ internal static class AccountText
 
     /// <summary>Why a drive is not shown, and what to do about it.</summary>
     public static string Obstacle(DriveObstacle obstacle) =>
-        UiText.Format(obstacle.IsDiskMissing ? "drive.disk-missing" : "drive.in-the-way", ("folder", obstacle.Folder));
+        UiText.Format(
+            obstacle.Kind switch
+            {
+                DriveObstacleKind.DiskMissing => "drive.disk-missing",
+                DriveObstacleKind.InTheWay => "drive.in-the-way",
+                DriveObstacleKind.Moved => "drive.moved",
+                _ => "drive.refused",
+            },
+            ("folder", obstacle.Folder));
 
     /// <summary>Why drives cannot be in the folder that was chosen.</summary>
     public static string PlaceProblem(PlaceProblem problem) => UiText.Get(problem switch
@@ -154,6 +165,7 @@ internal static class AccountText
         SeafileError.SignInRejected => "sign-in.rejected",
         SeafileError.TwoFactorRequired => "sign-in.code-needed",
         SeafileError.Offline => "sign-in.offline",
+        SeafileError.NotSecure => "sign-in.not-secure",
         SeafileError.Busy => "sign-in.busy",
         SeafileError.ServerFault => "sign-in.server-fault",
         _ => "sign-in.not-seafile",
@@ -161,7 +173,7 @@ internal static class AccountText
 
     /// <summary>What is wrong with an account as a whole. Null when there is nothing to say.</summary>
     public static string? Problem(AccountSession session) =>
-        Problem(session.Status) ?? (session.IsDiskShort ? UiText.Get("account.disk-full") : null);
+        (session.IsNotSecure ? UiText.Get("account.not-secure") : Problem(session.Status)) ?? (session.IsDiskShort ? UiText.Get("account.disk-full") : null);
 
     /// <summary>What a status means for the person. Null when there is nothing to say.</summary>
     private static string? Problem(DrivesStatus status) => status switch
