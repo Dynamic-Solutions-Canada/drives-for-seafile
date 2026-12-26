@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -19,12 +20,25 @@ public sealed class SeafileHttp : IDisposable
     /// </summary>
     private static readonly TimeSpan SilenceLimit = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// How long it may take until the server answers to something large. The last of it can still be on its way over a slow
+    /// line when this computer has handed over everything.
+    /// </summary>
+    private static readonly TimeSpan SilenceAfterSending = TimeSpan.FromMinutes(3);
+
+    /// <summary>What is longer than this, in bytes, counts as large.</summary>
+    private const int LargeBody = 256 * 1024;
+
+    /// <summary>Where the sync requests of every Seafile server are.</summary>
+    private const string SyncPath = "/seafhttp/";
+
     private const int ReadSize = 128 * 1024;
 
     /// <summary>How much of an explanation to read, in bytes. It names one file at most.</summary>
     private const int LongestReason = 8 * 1024;
 
     private readonly HttpClient _client;
+    private readonly TimeSpan _silenceLimit;
 
     /// <param name="server">The server's address, from <see cref="ServerAddress"/>.</param>
     /// <param name="product">The app's name and version, sent as the user agent.</param>
@@ -34,8 +48,13 @@ public sealed class SeafileHttp : IDisposable
     }
 
     /// <summary>Lets a test answer in the server's place.</summary>
-    internal SeafileHttp(Uri server, ProductInfoHeaderValue product, HttpMessageHandler handler)
+    /// <param name="server">The server's address.</param>
+    /// <param name="product">The app's name and version.</param>
+    /// <param name="handler">What answers.</param>
+    /// <param name="silenceLimit">Another limit than <see cref="SilenceLimit"/>.</param>
+    internal SeafileHttp(Uri server, ProductInfoHeaderValue product, HttpMessageHandler handler, TimeSpan? silenceLimit = null)
     {
+        _silenceLimit = silenceLimit ?? SilenceLimit;
         Server = server;
         _client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         _client.DefaultRequestHeaders.UserAgent.Add(product);
@@ -50,9 +69,14 @@ public sealed class SeafileHttp : IDisposable
     internal async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
     {
         using CancellationTokenSource silence = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        silence.CancelAfter(SilenceLimit);
-
+        silence.CancelAfter(_silenceLimit);
         HttpResponseMessage response;
+
+        if (request.Content is { } body)
+        {
+            bool isLarge = body.Headers.ContentLength > LargeBody;
+            request.Content = new WatchedContent(body, isLast => silence.CancelAfter(isLast && isLarge && _silenceLimit < SilenceAfterSending ? SilenceAfterSending : _silenceLimit));
+        }
 
         try
         {
@@ -65,6 +89,12 @@ public sealed class SeafileHttp : IDisposable
 
         if (response.IsSuccessStatusCode)
         {
+            if (IsWebPage(request, response))
+            {
+                response.Dispose();
+                throw new SeafileException(SeafileError.Offline, "Something else answered in the server's place.");
+            }
+
             return response;
         }
 
@@ -73,6 +103,17 @@ public sealed class SeafileHttp : IDisposable
             throw await RefusedAsync(request, response, silence.Token).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Whether a web page came back where files are sent. A hotel's sign-in page or a firewall can answer to anything with
+    /// one, and taking that for a success would save files whose contents never arrived. An empty answer is none, whatever a
+    /// server in between calls it.
+    /// </summary>
+    private static bool IsWebPage(HttpRequestMessage request, HttpResponseMessage response) =>
+        request.Method != HttpMethod.Get
+        && request.RequestUri?.AbsolutePath.Contains(SyncPath, StringComparison.Ordinal) == true
+        && response.Content.Headers.ContentLength != 0
+        && response.Content.Headers.ContentType?.MediaType is "text/html" or "application/xhtml+xml";
 
     /// <summary>Sends a request and returns the whole answer.</summary>
     /// <param name="request">The request. The caller disposes of it.</param>
@@ -110,7 +151,7 @@ public sealed class SeafileHttp : IDisposable
     /// <summary>
     /// Reads an answer's body, giving up when the server goes silent rather than after a fixed total time.
     /// </summary>
-    private static async Task<byte[]> ReadBodyAsync(HttpResponseMessage response, CancellationToken cancellation)
+    private async Task<byte[]> ReadBodyAsync(HttpResponseMessage response, CancellationToken cancellation)
     {
         long? expected = response.Content.Headers.ContentLength;
         using MemoryStream body = new((int)Math.Min(expected ?? 0, 32 * 1024 * 1024));
@@ -119,13 +160,13 @@ public sealed class SeafileHttp : IDisposable
         try
         {
             using CancellationTokenSource silence = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            silence.CancelAfter(SilenceLimit);
+            silence.CancelAfter(_silenceLimit);
 
             using Stream stream = await response.Content.ReadAsStreamAsync(silence.Token).ConfigureAwait(false);
 
             while (true)
             {
-                silence.CancelAfter(SilenceLimit);
+                silence.CancelAfter(_silenceLimit);
                 int read = await stream.ReadAsync(buffer, silence.Token).ConfigureAwait(false);
 
                 if (read == 0)
@@ -155,6 +196,9 @@ public sealed class SeafileHttp : IDisposable
         // Drop connections now and then so that a changed DNS record is noticed by an app that runs for weeks.
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         UseCookies = false,
+
+        // For a company's proxy that wants to know who asks. Windows answers it with the person's own sign-in.
+        DefaultProxyCredentials = CredentialCache.DefaultCredentials,
     };
 
     /// <summary>
@@ -164,8 +208,9 @@ public sealed class SeafileHttp : IDisposable
         e is HttpRequestException or IOException
         || (e is OperationCanceledException && !cancellation.IsCancellationRequested);
 
-    private static SeafileException Unreachable(Exception e) =>
-        new(SeafileError.Offline, "The server could not be reached.", e);
+    private static SeafileException Unreachable(Exception e) => e is HttpRequestException { InnerException: AuthenticationException }
+        ? new(SeafileError.NotSecure, "The server's certificate is not valid, or this computer's clock is wrong.", e)
+        : new(SeafileError.Offline, "The server could not be reached.", e);
 
     /// <summary>
     /// Describes a refused request. Only the path is included: query strings can name files, and headers hold tokens.

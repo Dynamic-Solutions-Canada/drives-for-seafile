@@ -30,6 +30,9 @@ internal static class ClientTests
         ("a server that sends visitors on is found before signing in", FindsMovedServers),
         ("a sign-in is not sent on to somewhere unsafe", RefusesUnsafeMoves),
         ("a connection that fails counts as offline", FailedConnectionIsOffline),
+        ("a slow upload is not cut off as long as it goes on", WaitsForSlowUpload),
+        ("a web page in the server's place is not taken for an answer to an upload", RefusesWebPage),
+        ("a certificate that is not valid is told from a server that is not there", TellsBadCertificate),
         ("cancelling is not reported as offline", CancellingIsNotOffline),
         ("a block that does not match its checksum is refused", RefusesDamagedBlock),
         ("locks and folder rights are followed for all libraries at once", FollowsRules),
@@ -298,6 +301,74 @@ internal static class ClientTests
         byte[] length = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(length, (uint)packed.Length);
         return [.. Encoding.ASCII.GetBytes(id), .. length, .. packed.ToArray()];
+    }
+
+    private static async Task WaitsForSlowUpload()
+    {
+        TimeSpan limit = TimeSpan.FromMilliseconds(500);
+        byte[] contents = new byte[200 * 1024];
+        Random.Shared.NextBytes(contents);
+
+        foreach (bool stops in new[] { false, true })
+        {
+            using MemoryStream received = new();
+            using SeafileHttp http = new(Server, Product, new SlowLine(received, TimeSpan.FromMilliseconds(150), stops ? contents.Length / 2 : int.MaxValue), limit);
+            SyncClient client = new(http, "library", new LibraryToken(_ => Task.FromResult("token")));
+            Task sending = client.SendBlockAsync(new string('a', 40), contents);
+
+            if (stops)
+            {
+                SeafileException e = await Harness.FailsAsync<SeafileException>(() => sending, "a line that takes nothing any more");
+                Harness.Equal(SeafileError.Offline, e.Error, "reason");
+            }
+            else
+            {
+                await sending;
+                Harness.Same(contents, received.ToArray(), "what arrived");
+            }
+        }
+    }
+
+    private static async Task RefusesWebPage()
+    {
+        SeafileHttp http = Http(_ => Task.FromResult(new HttpResponseMessage { Content = new StringContent("<html>Welcome to our hotel</html>", Encoding.UTF8, "text/html") }));
+        SyncClient client = new(http, "library", new LibraryToken(_ => Task.FromResult("token")));
+        SeafileException e = await Harness.FailsAsync<SeafileException>(() => client.SendBlockAsync(new string('a', 40), new byte[] { 1 }), "an upload");
+        Harness.Equal(SeafileError.Offline, e.Error, "reason");
+
+        // Some servers call every answer a web page, also one that only says that all went well.
+        SeafileHttp another = Http(_ => Task.FromResult(new HttpResponseMessage { Content = new StringContent(string.Empty, Encoding.UTF8, "text/html") }));
+        await new SyncClient(another, "library", new LibraryToken(_ => Task.FromResult("token"))).SendBlockAsync(new string('a', 40), new byte[] { 1 });
+    }
+
+    private static async Task TellsBadCertificate()
+    {
+        SeafileHttp http = Http(_ => throw new HttpRequestException(HttpRequestError.SecureConnectionError, "no", new System.Security.Authentication.AuthenticationException("expired")));
+        SyncClient client = new(http, "library", new LibraryToken(_ => Task.FromResult("token")));
+        SeafileException e = await Harness.FailsAsync<SeafileException>(() => client.GetHeadAsync(), "a request");
+        Harness.Check(e is { Error: SeafileError.NotSecure, IsTemporary: true }, "the reason, and that it is worth trying again");
+    }
+
+    /// <summary>Takes what is sent bit by bit, and nothing more after a while.</summary>
+    /// <param name="received">Gets what arrives.</param>
+    /// <param name="pause">How long each part takes.</param>
+    /// <param name="most">After how many bytes it stops.</param>
+    private sealed class SlowLine(MemoryStream received, TimeSpan pause, int most) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await request.Content!.CopyToAsync(new Line(received, pause, most), cancellationToken);
+            return new HttpResponseMessage();
+        }
+
+        private sealed class Line(MemoryStream received, TimeSpan pause, int most) : MemoryStream
+        {
+            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await Task.Delay(received.Length + buffer.Length > most ? Timeout.InfiniteTimeSpan : pause, cancellationToken);
+                received.Write(buffer.Span);
+            }
+        }
     }
 
     private sealed class Answering(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) : HttpMessageHandler

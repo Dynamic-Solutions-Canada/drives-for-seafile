@@ -33,6 +33,12 @@ internal sealed class PretendServer : HttpMessageHandler
         _commits[_head] = new JsonObject { ["commit_id"] = _head, ["root_id"] = ObjectId.Empty, ["repo_name"] = "Pretend", ["ctime"] = 1, ["parent_id"] = null };
     }
 
+    /// <summary>The ID of the present state.</summary>
+    public string Head => _head;
+
+    /// <summary>When the present state says it was made, in seconds since 1970 (UTC).</summary>
+    public long HeadTime => _commits[_head]["ctime"]!.GetValue<long>();
+
     /// <summary>How many states were saved by the app.</summary>
     public int Saves { get; private set; }
 
@@ -244,6 +250,31 @@ internal sealed class PretendServer : HttpMessageHandler
                 all.Remove(id);
             }
         }
+    }
+
+    /// <summary>Makes a backup of nothing but which state is the present one. All the others stay on the server.</summary>
+    /// <returns>Puts it back.</returns>
+    public Action BackUpHead()
+    {
+        string head = _head;
+        return () => _head = head;
+    }
+
+    /// <summary>Makes a backup of the states only. What they consist of stays.</summary>
+    /// <returns>Puts it back.</returns>
+    public Action BackUpStates()
+    {
+        string head = _head;
+        string[] commits = [.. _commits.Keys];
+        return () =>
+        {
+            _head = head;
+
+            foreach (string id in _commits.Keys.Except(commits).ToArray())
+            {
+                _commits.Remove(id);
+            }
+        };
     }
 
     /// <summary>Clears out every state but the present one, as servers do that keep no history.</summary>

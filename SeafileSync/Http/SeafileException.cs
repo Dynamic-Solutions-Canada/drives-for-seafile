@@ -8,6 +8,12 @@ public enum SeafileError
     /// <summary>The server could not be reached or stopped answering. Always worth trying again later.</summary>
     Offline,
 
+    /// <summary>
+    /// The connection is not secure: the server's certificate is not valid, or this computer's clock is so wrong that it does
+    /// not look so. Nothing was sent.
+    /// </summary>
+    NotSecure,
+
     /// <summary>The server answered with a fault of its own. Worth trying again later.</summary>
     ServerFault,
 
@@ -78,7 +84,7 @@ public sealed class SeafileException : Exception
     public Uri? MovedTo { get; init; }
 
     /// <summary>True when the same request may succeed later without anyone changing anything.</summary>
-    public bool IsTemporary => Error is SeafileError.Offline or SeafileError.ServerFault or SeafileError.Busy;
+    public bool IsTemporary => Error is SeafileError.Offline or SeafileError.NotSecure or SeafileError.ServerFault or SeafileError.Busy;
 
     /// <summary>
     /// Sorts an HTTP status into a reason. The numbers from 440 up are Seafile's own, not standard ones.
