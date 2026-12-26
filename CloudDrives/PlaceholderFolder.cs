@@ -78,10 +78,9 @@ internal sealed partial class PlaceholderFolder(string path, string libraryId, A
 
             // Opened while nobody can write, so the stamp belongs to these contents. From here on others may write
             // again: sending can take hours, and Settle finds out whether they did.
-            FileStream contents = new(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.SequentialScan);
-            return new LocalFile(contents, item.Size, item.Modified, item.Stamp);
+            return new LocalFile(new BriefFile(target), item.Size, item.Modified, item.Stamp);
         }
-        catch (IOException e) when (OpenedItem.IsInUse(e))
+        catch (IOException e) when (FileHandles.IsInUse(e))
         {
             return OpenInUse(target);
         }
@@ -130,7 +129,7 @@ internal sealed partial class PlaceholderFolder(string path, string libraryId, A
             there.Become(wanted, isSame: true);
             return true;
         }
-        catch (IOException e) when (OpenedItem.IsInUse(e))
+        catch (IOException e) when (FileHandles.IsInUse(e))
         {
             return SettleInUse(target, item, stamp, carried);
         }

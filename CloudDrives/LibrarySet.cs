@@ -118,7 +118,7 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
         foreach (LibraryFolder library in current.Values)
         {
-            names[library.LibraryId] = library.FolderName;
+            names[library.LibraryId] = library.Name;
         }
 
         IReadOnlyDictionary<string, string> assigned = FolderNames.Assign(supported, names);
@@ -128,7 +128,7 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         {
             if (uncertain.Contains(unlisted.LibraryId))
             {
-                next[unlisted.FolderName] = unlisted;
+                next[unlisted.Name] = unlisted;
             }
             else
             {
@@ -142,14 +142,14 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
             if (current.GetValueOrDefault(library.Id) is { } shown)
             {
-                LibraryFolder now = shown.FolderName == name && shown.CanWrite == library.CanWrite
+                LibraryFolder now = shown.Name == name && shown.CanWrite == library.CanWrite
                     ? shown
                     : await ReopenAsync(shown, name, library.CanWrite).ConfigureAwait(false);
-                next[now.FolderName] = now;
+                next[now.Name] = now;
             }
             else if (!next.ContainsKey(name) && TryAdd(library, name) is { } added)
             {
-                next[added.FolderName] = added;
+                next[added.Name] = added;
             }
         }
 
@@ -279,8 +279,8 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
     private LibraryFolder Open(MirrorState shown, bool canWrite)
     {
-        LibraryFolder library = new(options.Key, folder, shown, canWrite, services, download, moved);
-        library.Changed += (changed, isOver) => Changed?.Invoke(changed, isOver);
+        LibraryFolder library = LibraryFolder.Open(options.Key, folder, shown, canWrite, services, download, moved);
+        library.Changed += (_, isOver) => Changed?.Invoke(library, isOver);
         library.RulesOutdated += () => RulesOutdated?.Invoke();
         return library;
     }
@@ -347,7 +347,7 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
     {
         await shown.StopAsync().ConfigureAwait(false);
         shown.Dispose();
-        string folderName = shown.FolderName;
+        string folderName = shown.Name;
 
         try
         {

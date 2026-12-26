@@ -6,6 +6,7 @@ using NLog;
 using NLog.Config;
 using NLog.Targets;
 using SeafileSync.Drives;
+using SeafileSync.Folders;
 using SeafileSync.Http;
 using SeafileSync.Local;
 using SeafileSync.Web;
@@ -27,14 +28,16 @@ internal static class DriveHost
     public static readonly Guid MenuId = new("D26A81F5-0C4E-4973-BE58-39F7A1C0D4E6");
     public static readonly Guid ThumbnailsId = new("7C2B95D8-31E6-4FA0-8D47-B0A9E5C6F214");
 
-    /// <summary>What the command about a single item was last chosen for.</summary>
     /// <summary>The command that locks files, and one about a single item.</summary>
     public static readonly Guid LockCommandId = new("4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73");
     public static readonly Guid ShareCommandId = new("A95D0C3E-62F7-4B18-B3D4-1E8F70C9A256");
 
+    /// <summary>What the command about a single item was last chosen for.</summary>
     private static volatile string _chosen = string.Empty;
 
     private static volatile HashSet<string> _on = [DriveLayout.MainKey];
+
+    private static volatile IReadOnlyList<FolderPair> _pairs = [];
 
     public static async Task<int> RunAsync()
     {
@@ -47,6 +50,11 @@ internal static class DriveHost
             if (File.Exists(TestFolder.TurnedOn))
             {
                 _on = [.. (await File.ReadAllTextAsync(TestFolder.TurnedOn)).Split(',')];
+            }
+
+            if (File.Exists(TestFolder.Pairs))
+            {
+                _pairs = [.. (await File.ReadAllLinesAsync(TestFolder.Pairs)).Select(line => line.Split('|')).Select(parts => new FolderPair(parts[0], parts[1], parts[2], parts[3], parts[4]))];
             }
 
             using NetworkSwitch network = new();
@@ -65,6 +73,7 @@ internal static class DriveHost
                 AccountName = (await account.GetAccountAsync()).Id,
                 LabelOf = drive => DriveLabels.For(drive, "Shared with me", "Shared with all"),
                 IsOn = drive => _on.Contains(drive.Key),
+                Folders = () => _pairs,
                 BelieveGoneAfter = TimeSpan.FromSeconds(3),
             };
 
@@ -139,6 +148,33 @@ internal static class DriveHost
                 case "status":
                     answer = drives.Status.ToString();
                     break;
+                case "look":
+                    ChosenFolder chosen = Look(command[1], drives);
+                    answer = $"{chosen.Problem} {chosen.Folder}";
+                    break;
+                case "pair":
+                    // Name, folder, library and place in it. Done as asked, whatever is wrong with the folder.
+                    string[] pair = command[1].Split('|');
+                    ChosenFolder folder = Look(pair[1], drives);
+                    string identity = folder.Identity.Length > 0 ? folder.Identity : new WindowsDisk().IdentityOf(folder.Folder)!;
+                    await SetPairsAsync([.. _pairs, new FolderPair(pair[0], folder.Folder, identity, pair[2], pair[3])], drives);
+                    answer = folder.Problem.ToString();
+                    break;
+                case "unpair":
+                    await SetPairsAsync([.. _pairs.Where(kept => kept.Id != command[1])], drives);
+                    break;
+                case "folder":
+                    answer = Describe(drives.Libraries.FirstOrDefault(library => library.DriveKey == KeyOf(command[1])));
+                    break;
+                case "item":
+                    answer = drives.FindItem(command[1]) is { } item ? $"{item.LibraryId} '{item.Path}' {item.IsFolder} {item.IsOnServer}" : "(none)";
+                    break;
+                case "allow-removals":
+                    drives.AllowRemovals(KeyOf(command[1]));
+                    break;
+                case "keep-removed":
+                    await drives.KeepRemovedAsync(KeyOf(command[1]));
+                    break;
                 case "library":
                     answer = Describe(drives.Libraries.FirstOrDefault(library => library.Name == command[1]));
                     break;
@@ -173,10 +209,10 @@ internal static class DriveHost
                     await drives.FinishAsync();
                     return command[1] == "keep";
                 case "allow":
-                    drives.AllowDeletions(DriveLayout.MainKey, command[1]);
+                    drives.AllowDeletions(PlaceOf(command[1]).Key, PlaceOf(command[1]).Library);
                     break;
                 case "undo":
-                    await drives.UndoDeletionsAsync(DriveLayout.MainKey, command[1]);
+                    await drives.UndoDeletionsAsync(PlaceOf(command[1]).Key, PlaceOf(command[1]).Library);
                     break;
             }
 
@@ -190,10 +226,27 @@ internal static class DriveHost
         }
     }
 
+    /// <summary>What the drives remember the folder by that has this name in the test.</summary>
+    private static string KeyOf(string name) => _pairs.FirstOrDefault(pair => pair.Id == name)?.StateKey ?? string.Empty;
+
+    /// <summary>A library in the main drive, or a synced folder's key and library with "|" between them.</summary>
+    private static (string Key, string Library) PlaceOf(string text) =>
+        text.Split('|') is [string key, string library] ? (key, library) : (DriveLayout.MainKey, text);
+
+    private static ChosenFolder Look(string folder, AccountDrives drives) =>
+        FolderPlace.Look(folder, [.. _pairs.Select(pair => pair.Folder)], [.. drives.Folders]);
+
+    private static async Task SetPairsAsync(IReadOnlyList<FolderPair> pairs, AccountDrives drives)
+    {
+        _pairs = pairs;
+        await File.WriteAllLinesAsync(TestFolder.Pairs, pairs.Select(pair => string.Join('|', pair.Id, pair.Folder, pair.Identity, pair.LibraryId, pair.CloudPath)));
+        drives.Refresh();
+    }
+
     /// <summary>What the app would show about a library, in one line. "fine" when that is nothing.</summary>
     private static string Describe(LibraryState? library) => library is null
         ? "fine"
-        : $"syncing={library.IsSyncing} waiting={library.Waiting} held={library.HoldsDeletions} trouble={library.Trouble}";
+        : $"syncing={library.IsSyncing} waiting={library.Waiting} held={library.HoldsDeletions} trouble={library.Trouble}{(library.HoldsRemovals ? " removals=True" : string.Empty)}";
 
     private static void StartLog()
     {

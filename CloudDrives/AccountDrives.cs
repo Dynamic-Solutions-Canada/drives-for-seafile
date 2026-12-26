@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using NLog;
 using SeafileSync.Contents;
 using SeafileSync.Drives;
+using SeafileSync.Folders;
 using SeafileSync.Http;
 using SeafileSync.Local;
 using SeafileSync.Objects;
@@ -62,6 +63,12 @@ public sealed record AccountDrivesOptions
     /// <summary>Whether the drive with this key is turned on. Asked again every time the drives are arranged.</summary>
     public required Func<Drive, bool> IsOn { get; init; }
 
+    /// <summary>
+    /// The folders of this computer that are synced with folders on the server. Asked again every time the drives are
+    /// arranged, and from another thread than the app's.
+    /// </summary>
+    public Func<IReadOnlyList<FolderPair>> Folders { get; init; } = () => [];
+
     /// <summary>Until when the person paused syncing in an earlier run. Null when they did not.</summary>
     public DateTimeOffset? PausedUntil { get; init; }
 
@@ -73,7 +80,7 @@ public sealed record AccountDrivesOptions
 }
 
 /// <summary>
-/// Shows one account's drives and keeps them up to date for as long as the app runs. Everything here goes on by itself:
+/// Shows one account's drives, and keeps them and its synced folders up to date for as long as the app runs. Everything here goes on by itself:
 /// the app starts it, changes what is turned on, and shows the status.
 /// </summary>
 public sealed class AccountDrives : IAsyncDisposable
@@ -117,14 +124,13 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>The drives that are shown, by key. Changed by the worker only, but looked up from other threads too.</summary>
     private readonly ConcurrentDictionary<string, MountedDrive> _mounted = [];
 
+    private readonly SyncedFolderSet _folders;
+    private readonly GoneLibraries _gone;
     private readonly RulesWatch _rules;
     private readonly RetryDelay _retry = new();
 
     /// <summary>Spaces out attempts to make new folders into libraries while the server refuses.</summary>
     private readonly RetryDelay _newLibraryRetry = new();
-
-    /// <summary>The libraries that the server says are gone, and since when it does.</summary>
-    private readonly Dictionary<string, long> _goneSince = [];
 
     /// <summary>The libraries that are not shown because the server keeps them to its website.</summary>
     private HashSet<string> _websiteOnly = [];
@@ -167,6 +173,11 @@ public sealed class AccountDrives : IAsyncDisposable
         _rules = new RulesWatch(http);
         Author author = new(options.AccountName, options.Device.Id, options.Device.Name, options.Device.AppVersion);
         _services = new LibraryServices(state, new BlockCache(), _connections.For, options.Device, author, _slots);
+        _gone = new GoneLibraries(IsRefusedAsync, options.BelieveGoneAfter);
+        _folders = new SyncedFolderSet(_services);
+        _folders.Changed += OnPlaceChanged;
+        _folders.RoundDue += Wake;
+        _folders.RulesOutdated += Wake;
     }
 
     /// <summary>
@@ -183,14 +194,17 @@ public sealed class AccountDrives : IAsyncDisposable
 
     private bool IsPaused => DateTime.UtcNow.Ticks < Volatile.Read(ref _pausedUntil);
 
-    /// <summary>The libraries that there is something to say about. The rest are the same on both sides.</summary>
+    /// <summary>The libraries in drives, and the synced folders, that there is something to say about. The rest are the same on both sides.</summary>
     public IReadOnlyList<LibraryState> Libraries =>
     [
-        .. _mounted.Values.SelectMany(drive => drive.Libraries.All).Select(library => library.State)
+        .. Places.Select(place => place.State)
             .Concat(_mounted.Values.SelectMany(drive => drive.Libraries.Leftovers))
             .Concat(_refusedFolders)
             .Where(state => state.IsNoteworthy),
     ];
+
+    /// <summary>Every library in a drive, and every synced folder.</summary>
+    private IEnumerable<SyncedPlace> Places => _mounted.Values.SelectMany(drive => drive.Libraries.All).Concat<SyncedPlace>(_folders.All);
 
     /// <summary>Every drive the account could have, for choosing from. Empty until the server first answers.</summary>
     public IReadOnlyList<Drive> Available { get; private set; } = [];
@@ -224,57 +238,75 @@ public sealed class AccountDrives : IAsyncDisposable
     }
 
     /// <summary>
-    /// Lists everything in the drives that the server does not have like this yet. It is quick, does not ask the server, and
+    /// Lists everything in the drives and synced folders that the server does not have like this yet. It is quick, does not ask the server, and
     /// may be asked every few seconds.
     /// </summary>
     public async Task<IReadOnlyList<UnsentFile>> FindUnsentAsync()
     {
         List<UnsentFile> found = [];
 
-        foreach (MountedDrive drive in _mounted.Values)
+        foreach (SyncedPlace place in Places)
         {
-            foreach (LibraryFolder library in drive.Libraries.All)
-            {
-                found.AddRange(await library.FindUnsentAsync().ConfigureAwait(false));
-            }
+            found.AddRange(await place.FindUnsentAsync().ConfigureAwait(false));
+        }
 
-            if (drive.TakesNewLibraries)
-            {
-                found.AddRange(FindUnmadeLibraries(drive));
-            }
+        foreach (MountedDrive drive in _mounted.Values.Where(drive => drive.TakesNewLibraries))
+        {
+            found.AddRange(FindUnmadeLibraries(drive));
         }
 
         return found;
     }
 
-    /// <summary>What the server knows a file, a folder or a library as. Null for anything outside this account's drives.</summary>
-    public DriveItem? FindItem(string fullPath) => _mounted.Values.Select(drive => drive.FindItem(fullPath)).FirstOrDefault(item => item is not null);
+    /// <summary>What the server knows a file, a folder or a library as. Null for anything outside this account's drives and synced folders.</summary>
+    public DriveItem? FindItem(string fullPath) =>
+        _mounted.Values.Select(drive => drive.FindItem(fullPath)).FirstOrDefault(item => item is not null)
+        ?? (_folders.Locate(fullPath) is { } found ? found.Folder.Describe(found.Relative) : null);
 
     /// <summary>Agrees to deletions that are held because there are so many. They are then made on the server too.</summary>
     public void AllowDeletions(string driveKey, string libraryId)
     {
-        FindLibrary(driveKey, libraryId)?.AllowDeletions();
+        FindPlace(driveKey, libraryId)?.AllowDeletions();
         Wake();
     }
 
     /// <summary>Takes back deletions that are held. The files are shown here again.</summary>
     public async Task UndoDeletionsAsync(string driveKey, string libraryId)
     {
-        if (FindLibrary(driveKey, libraryId) is { } library)
+        if (FindPlace(driveKey, libraryId) is { } place)
         {
-            await library.UndoDeletionsAsync().ConfigureAwait(false);
+            await place.UndoDeletionsAsync().ConfigureAwait(false);
+            Wake();
+        }
+    }
+
+    /// <summary>Agrees that what was deleted on the server is deleted in a synced folder too, although it is so much.</summary>
+    /// <param name="folderKey">The folder, by <see cref="FolderPair.StateKey"/>.</param>
+    public void AllowRemovals(string folderKey)
+    {
+        _folders.Find(folderKey)?.AllowRemovals();
+        Wake();
+    }
+
+    /// <summary>Keeps what was deleted on the server and is held in a synced folder. It is sent there again.</summary>
+    /// <param name="folderKey">The folder, by <see cref="FolderPair.StateKey"/>.</param>
+    public async Task KeepRemovedAsync(string folderKey)
+    {
+        if (_folders.Find(folderKey) is { } folder)
+        {
+            await folder.KeepRemovedAsync().ConfigureAwait(false);
             Wake();
         }
     }
 
     /// <summary>What the person can do about the locks of files that are selected together. Answers at once.</summary>
-    /// <param name="fullPaths">The files, all of them in drives of this account. Otherwise there is nothing to do.</param>
+    /// <param name="fullPaths">The files, all of them in drives or synced folders of this account. Otherwise there is nothing to do.</param>
     public LockOffer FindLockOffer(IEnumerable<string> fullPaths) => _rules.HasLocks
-        ? LockChoice.ForAll(fullPaths.Select(path => Find(path) is { } found ? found.Library.FindLockOffer(found.Relative) : LockOffer.None))
+        ? LockChoice.ForAll(fullPaths.Select(path => Find(path) is { } found ? found.Place.FindLockOffer(found.Relative) : LockOffer.None))
         : LockOffer.None;
 
     /// <summary>Locks files for everyone else, or ends that, because the person chose to.</summary>
-    /// <param name="fullPaths">The files. Those in no drive of this account are left out.</param>
+    /// <param name="fullPaths">The files. Those in no drive or synced folder of this account are left out.</param>
     /// <param name="isLock">Whether to lock them.</param>
     /// <exception cref="SeafileException">The server refused, or could not be reached. The files before that one are done.</exception>
     public async Task SetLocksAsync(IEnumerable<string> fullPaths, bool isLock)
@@ -285,7 +317,7 @@ public sealed class AccountDrives : IAsyncDisposable
             {
                 if (Find(path) is { } found)
                 {
-                    await found.Library.SetLockAsync(found.Relative, isLock).ConfigureAwait(false);
+                    await found.Place.SetLockAsync(found.Relative, isLock).ConfigureAwait(false);
                 }
             }
         }
@@ -298,7 +330,10 @@ public sealed class AccountDrives : IAsyncDisposable
 
     /// <summary>Sends what is still unsent, before the drives are taken away. Gives up after a while.</summary>
     public Task FinishAsync() =>
-        Task.WhenAll(_mounted.Values.SelectMany(drive => drive.Libraries.All).Select(library => library.FinishAsync(LastRoundLimit)));
+        Task.WhenAll(Places.Select(place => place.FinishAsync(LastRoundLimit)));
+
+    /// <summary>The folders behind the drives that are shown.</summary>
+    public IEnumerable<string> Folders => _mounted.Values.Select(drive => drive.Folder);
 
     /// <summary>True once a drive can be opened.</summary>
     public bool IsShown(string driveKey) => _mounted.ContainsKey(driveKey);
@@ -381,6 +416,7 @@ public sealed class AccountDrives : IAsyncDisposable
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         await _stop.CancelAsync().ConfigureAwait(false);
         await _work.ConfigureAwait(false);
+        await _folders.DisposeAsync().ConfigureAwait(false);
 
         foreach (MountedDrive drive in _mounted.Values)
         {
@@ -398,6 +434,7 @@ public sealed class AccountDrives : IAsyncDisposable
         {
             Prune();
             await MountKnownAsync().ConfigureAwait(false);
+            await _folders.SetAsync(_options.Folders(), _ => null, LastRoundLimit).ConfigureAwait(false);
 
             while (true)
             {
@@ -553,6 +590,11 @@ public sealed class AccountDrives : IAsyncDisposable
         {
             drive.SetPaused(isPaused);
         }
+
+        foreach (SyncedFolder folder in _folders.All.Where(folder => folder.IsPaused != isPaused))
+        {
+            folder.IsPaused = isPaused;
+        }
     }
 
     /// <summary>Folders in a drive that are no library on the server yet, and so are nowhere else.</summary>
@@ -586,6 +628,10 @@ public sealed class AccountDrives : IAsyncDisposable
         }
 
         Dictionary<string, Drive> on = drives.Where(_options.IsOn).ToDictionary(drive => drive.Key);
+
+        // The first library of an ID counts that may be written to: one can be shared in several ways.
+        ILookup<string, bool> rights = libraries.ToLookup(library => library.Id, library => library.CanWrite);
+        await _folders.SetAsync(_options.Folders(), id => rights.Contains(id) ? rights[id].Any(canWrite => canWrite) : null, LastRoundLimit).ConfigureAwait(false);
 
         // What is shown but not listed stays, unless it is certain that it is gone.
         HashSet<string> uncertain = [.. await FindUncertainAsync([.. libraries.Select(library => library.Id)]).ConfigureAwait(false)];
@@ -733,11 +779,11 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>Has every library synced in which something changed on either side.</summary>
     private async Task StartRoundsAsync()
     {
-        LibraryFolder[] libraries = [.. _mounted.Values.SelectMany(drive => drive.Libraries.All)];
-        string[] ids = [.. libraries.Select(library => library.LibraryId).Distinct()];
+        SyncedPlace[] places = [.. Places];
+        string[] ids = [.. places.Select(place => place.LibraryId).Distinct()];
         IReadOnlyDictionary<string, string> heads = await SyncClient.GetHeadsAsync(_http, ids, _stop.Token).ConfigureAwait(false);
 
-        if (ids.Any(id => !heads.ContainsKey(id) && !_goneSince.ContainsKey(id)))
+        if (ids.Any(id => !heads.ContainsKey(id) && !_gone.IsSuspected(id)))
         {
             // A library was deleted. The next check finds out which.
             _nextList = DateTime.MinValue;
@@ -750,12 +796,12 @@ public sealed class AccountDrives : IAsyncDisposable
             Logger.Info("The server did not say what is locked: {0} {1}", problem.Error, problem.Message);
         }
 
-        foreach (LibraryFolder library in libraries)
+        foreach (SyncedPlace place in places)
         {
-            if (heads.TryGetValue(library.LibraryId, out string? head))
+            if (heads.TryGetValue(place.LibraryId, out string? head))
             {
-                library.Rules = _rules.For(library.LibraryId);
-                library.StartRound(head);
+                place.Rules = _rules.For(place.LibraryId);
+                place.StartRound(head);
             }
         }
     }
@@ -778,7 +824,7 @@ public sealed class AccountDrives : IAsyncDisposable
         mounted = await MountedDrive.MountAsync(options, _services, _stop.Token).ConfigureAwait(false);
         mounted.Failed += OnFailed;
         mounted.ChangesSettled += Wake;
-        mounted.LibraryChanged += OnLibraryChanged;
+        mounted.LibraryChanged += OnPlaceChanged;
         mounted.Libraries.RulesOutdated += Wake;
         _mounted[key] = mounted;
         _obstacles.TryRemove(key, out _);
@@ -798,33 +844,17 @@ public sealed class AccountDrives : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Finds out about each library that is shown and not listed whether it is certainly gone. Taking its folder away also
-    /// removes what was downloaded, so a list that is short by mistake must not be enough.
-    /// </summary>
+    /// <summary>Finds out about each library that is shown and not listed whether it is certainly gone.</summary>
     /// <param name="listed">The libraries the server lists.</param>
     /// <returns>Those that may still be there. They all are when not one is left: that looks like trouble on the server.</returns>
     private async Task<IReadOnlyCollection<string>> FindUncertainAsync(HashSet<string> listed)
     {
         LibraryFolder[] shown = [.. _mounted.Values.SelectMany(drive => drive.Libraries.All)];
-        LibraryFolder[] unlisted = [.. shown.Where(library => !listed.Contains(library.LibraryId))];
-        HashSet<string> gone = [];
+        (HashSet<string> gone, bool isUndecided) = await _gone.FindAsync(Places.Select(place => place.LibraryId), listed).ConfigureAwait(false);
 
-        foreach (string libraryId in unlisted.Select(library => library.LibraryId).Distinct())
+        if (isUndecided)
         {
-            if (!await IsRefusedAsync(libraryId).ConfigureAwait(false))
-            {
-                _goneSince.Remove(libraryId);
-            }
-            else if (IsGoneForLong(libraryId))
-            {
-                gone.Add(libraryId);
-            }
-        }
-
-        foreach (string back in _goneSince.Keys.Where(listed.Contains).ToArray())
-        {
-            _goneSince.Remove(back);
+            _nextList = DateTime.UtcNow + _options.BelieveGoneAfter;
         }
 
         bool isEverything = shown.Length > 0 && shown.All(library => gone.Contains(library.LibraryId));
@@ -839,25 +869,13 @@ public sealed class AccountDrives : IAsyncDisposable
             library.IsGone = isEverything;
         }
 
-        return [.. unlisted.Select(library => library.LibraryId).Where(id => isEverything || !gone.Contains(id))];
-    }
-
-    /// <summary>Notes that the server says a library is gone.</summary>
-    /// <returns>Whether it has said so for long enough. If not, it is asked again soon.</returns>
-    private bool IsGoneForLong(string libraryId)
-    {
-        if (!_goneSince.TryGetValue(libraryId, out long since))
+        foreach (SyncedFolder folder in _folders.All)
         {
-            _goneSince[libraryId] = since = Environment.TickCount64;
+            // Nothing is ever taken away from a synced folder, so all there is to do is to say so.
+            folder.IsGone = gone.Contains(folder.LibraryId);
         }
 
-        if (Environment.TickCount64 - since >= _options.BelieveGoneAfter.TotalMilliseconds)
-        {
-            return true;
-        }
-
-        _nextList = DateTime.UtcNow + _options.BelieveGoneAfter;
-        return false;
+        return [.. shown.Select(library => library.LibraryId).Distinct().Where(id => !listed.Contains(id) && (isEverything || !gone.Contains(id)))];
     }
 
     /// <summary>Whether the server says that a library is not there or not for this account.</summary>
@@ -896,9 +914,9 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>Forgets every wait after a failure, and checks now.</summary>
     private void TryAgainNow()
     {
-        foreach (LibraryFolder library in _mounted.Values.SelectMany(drive => drive.Libraries.All))
+        foreach (SyncedPlace place in Places)
         {
-            library.Refresh();
+            place.Refresh();
         }
 
         Wake();
@@ -951,15 +969,15 @@ public sealed class AccountDrives : IAsyncDisposable
         RaiseIfChanged();
     }
 
-    private void OnLibraryChanged(LibraryFolder library, bool isRoundOver)
+    private void OnPlaceChanged(SyncedPlace place, bool isRoundOver)
     {
-        if (isRoundOver && library.State.Trouble == LibraryTrouble.NotAllowed)
+        if (isRoundOver && place.State.Trouble == LibraryTrouble.NotAllowed)
         {
             // The account may have lost the right to change it, which the list of libraries tells.
             _nextList = DateTime.MinValue;
             Wake();
         }
-        else if (isRoundOver && library.IsUrgent)
+        else if (isRoundOver && place.IsUrgent)
         {
             Wake();
         }
@@ -985,12 +1003,19 @@ public sealed class AccountDrives : IAsyncDisposable
         Changed?.Invoke();
     }
 
-    /// <summary>The library that a file or folder is in, whichever drive that is, and where in it.</summary>
-    private (LibraryFolder Library, string Relative)? Find(string fullPath) =>
-        _mounted.Values.Select(drive => drive.Find(fullPath)).FirstOrDefault(found => found is not null);
+    /// <summary>The library or synced folder that a file or folder is in, whichever that is, and where in it.</summary>
+    private (SyncedPlace Place, string Relative)? Find(string fullPath)
+    {
+        if (_mounted.Values.Select(drive => drive.Find(fullPath)).FirstOrDefault(found => found is not null) is { } inDrive)
+        {
+            return (inDrive.Library, inDrive.Relative);
+        }
 
-    private LibraryFolder? FindLibrary(string driveKey, string libraryId) =>
-        _mounted.GetValueOrDefault(driveKey)?.Libraries.Find(libraryId);
+        return _folders.Locate(fullPath) is { } inFolder ? (inFolder.Folder, inFolder.Relative) : null;
+    }
+
+    private SyncedPlace? FindPlace(string key, string libraryId) =>
+        FolderPair.IsKey(key) ? _folders.Find(key) : _mounted.GetValueOrDefault(key)?.Libraries.Find(libraryId);
 
     private static string[] IdsIn(MountedDrive drive) => [.. drive.Libraries.All.Select(library => library.LibraryId)];
 

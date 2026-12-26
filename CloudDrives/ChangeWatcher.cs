@@ -1,7 +1,7 @@
 namespace CloudDrives;
 
 /// <summary>
-/// Tells when something in a drive was changed on this computer. Copying a folder or saving a document makes many
+/// Tells when something in a drive or a synced folder was changed on this computer. Copying a folder or saving a document makes many
 /// changes in a row, so it reports once things have been quiet for a moment.
 /// </summary>
 internal sealed class ChangeWatcher : IDisposable
@@ -24,9 +24,9 @@ internal sealed class ChangeWatcher : IDisposable
     private readonly Lock _lock = new();
     private DateTime? _since;
 
-    /// <param name="folder">The drive's folder.</param>
+    /// <param name="folder">The folder.</param>
     /// <param name="noticed">
-    /// Told at once about each change, with the path of what changed relative to the drive, or null when it could be
+    /// Told at once about each change, with the path of what changed relative to the folder, or null when it could be
     /// anywhere, and whether it is gone from there.
     /// </param>
     /// <param name="settled">Called once things are quiet after changes.</param>
@@ -60,6 +60,9 @@ internal sealed class ChangeWatcher : IDisposable
         // Windows had more to report than fits, so it could be anything.
         _watcher.Error += (_, _) => Notice(null);
     }
+
+    /// <summary>False once Windows stopped telling, because the folder went away.</summary>
+    public bool IsWatching => _watcher.EnableRaisingEvents;
 
     public void Start() => _watcher.EnableRaisingEvents = true;
 

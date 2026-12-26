@@ -25,5 +25,8 @@ internal static class TestFolder
     /// <summary>Which drives are turned on, so that this lasts when the program is started again.</summary>
     public static readonly string TurnedOn = Path.Combine(Root, "on.txt");
 
+    /// <summary>The ordinary folders that are synced, so that this lasts when the program is started again.</summary>
+    public static readonly string Pairs = Path.Combine(Root, "pairs.txt");
+
     public static readonly string Log = Path.Combine(Root, "host.log");
 }

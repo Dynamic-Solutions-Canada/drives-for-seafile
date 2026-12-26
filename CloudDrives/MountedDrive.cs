@@ -398,24 +398,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
             return;
         }
 
-        string relative = ToRelative(below);
-        int slash = relative.LastIndexOf('/');
-        string folder = slash >= 0 ? relative[..slash] : string.Empty;
-
-        if (OwnerFiles.IsOwnerFile(relative[(slash + 1)..]))
-        {
-            changed.NoticeOwnerFile(relative, isGone);
-            return;
-        }
-
-        if (isGone)
-        {
-            changed.NoticeDeletion(folder);
-        }
-        else
-        {
-            changed.Notice(folder);
-        }
+        changed.NoticeItem(ToRelative(below), isGone);
     }
 
     private void OnLibraryChanged(LibraryFolder library, bool isRoundOver)

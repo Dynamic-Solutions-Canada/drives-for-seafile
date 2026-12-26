@@ -126,10 +126,11 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
 
     private Task ChecksPlaces()
     {
-        Equal(PlaceProblem.None, DrivePlace.FindProblem(TestFolder.Drives), "an ordinary folder");
-        Equal(PlaceProblem.Missing, DrivePlace.FindProblem(Path.Combine(TestFolder.Drives, "not there")), "a missing folder");
-        Equal(PlaceProblem.NotFixed, DrivePlace.FindProblem(@"\\localhost\C$\Users"), "a network folder");
-        Equal(PlaceProblem.InOtherCloud, DrivePlace.FindProblem(Main), "a folder in a drive");
+        Equal(PlaceProblem.None, DrivePlace.FindProblem(TestFolder.Drives, []), "an ordinary folder");
+        Equal(PlaceProblem.Missing, DrivePlace.FindProblem(Path.Combine(TestFolder.Drives, "not there"), []), "a missing folder");
+        Equal(PlaceProblem.NotFixed, DrivePlace.FindProblem(@"\\localhost\C$\Users", []), "a network folder");
+        Equal(PlaceProblem.InOtherCloud, DrivePlace.FindProblem(Main, []), "a folder in a drive");
+        Equal(PlaceProblem.InSyncedFolder, DrivePlace.FindProblem(TestFolder.Drives, [Path.GetDirectoryName(TestFolder.Drives)!]), "a folder in a synced one");
         return Task.CompletedTask;
     }
 

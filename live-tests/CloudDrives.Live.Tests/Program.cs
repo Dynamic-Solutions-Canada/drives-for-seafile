@@ -11,6 +11,13 @@ if (args.Contains(ExplorerParts.Argument))
     return 0;
 }
 
+// The test script runs this outside the package. It needs neither the server nor the drives.
+if (args is ["disk"])
+{
+    ProgramView.ShowPlaceholders();
+    return await Harness.RunAsync(DiskProgram.Choose([.. new DiskScenarios().All, .. DiskProgram.PretendComputers()]));
+}
+
 if (args is not ["check"])
 {
     return await DriveHost.RunAsync();
@@ -22,8 +29,4 @@ await using TestServer person = await administrator.AddPersonAsync("windows");
 await using HostControl host = new(person);
 await host.StartAsync();
 
-// Words from the names of the scenarios to run, for working on some of them, with "|" between them. All when not set.
-string[] only = (Environment.GetEnvironmentVariable("CLOUD_DRIVES_TEST_ONLY") ?? string.Empty).Split('|', StringSplitOptions.RemoveEmptyEntries);
-(string Name, Func<Task> Body)[] all = [.. new DriveScenarios(administrator, person, host).All, .. new EditingScenarios(person, host).All, .. new SafetyScenarios(administrator, person, host).All, .. new LockScenarios(administrator, person, host).All, .. new ExplorerScenarios(person, host).All];
-
-return await Harness.RunAsync(only.Length == 0 ? all : [.. all.Where(scenario => only.Any(words => scenario.Name.Contains(words, StringComparison.OrdinalIgnoreCase)))]);
+return await Harness.RunAsync(DiskProgram.Choose([.. new DriveScenarios(administrator, person, host).All, .. new EditingScenarios(person, host).All, .. new SafetyScenarios(administrator, person, host).All, .. new LockScenarios(administrator, person, host).All, .. new ExplorerScenarios(person, host).All, .. new FolderScenarios(administrator, person, host).All]));

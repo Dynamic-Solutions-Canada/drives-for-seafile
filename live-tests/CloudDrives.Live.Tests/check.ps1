@@ -14,12 +14,28 @@ if ($old = Get-AppxPackage CloudDrives.LiveTests) {
     # Windows cleans up a moment later, and stops halfway when the same drives come back meanwhile.
     Start-Sleep -Seconds 15
 }
-Remove-Item "$root\state.db*", "$root\on.txt", "$root\host.log" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$root\state.db*", "$root\on.txt", "$root\pairs.txt", "$root\host.log" -Recurse -Force -ErrorAction SilentlyContinue
 Expand-Archive "$root\program.zip" "$root\program" -Force
 
 Add-AppxPackage -Register "$root\program\AppxManifest.xml"
 $package = Get-AppxPackage CloudDrives.LiveTests
 $env:CLOUD_DRIVES_TEST_APP = "$($package.PackageFamilyName)!App"
+
+# How ordinary folders are synced, with a pretend server and this computer's real disk. The parts have nothing to do with
+# each other.
+$parts = 4
+$running = 1..$parts | ForEach-Object {
+    $env:TEST_PART = "$_/$parts"
+    Start-Process "$root\program\CloudDrives.Live.Tests.exe" disk -PassThru -WindowStyle Hidden -RedirectStandardOutput "$root\disk$_.txt" -RedirectStandardError "$root\disk$_-errors.txt"
+}
+Remove-Item Env:TEST_PART
+$running | ForEach-Object {
+    # Without this, PowerShell forgets how it ended.
+    $null = $_.Handle
+    $_.WaitForExit()
+}
+1..$parts | ForEach-Object { Get-Content "$root\disk$_.txt", "$root\disk$_-errors.txt" -Encoding UTF8 } | Out-Host
+
 & "$root\program\CloudDrives.Live.Tests.exe" check 2>&1 | Out-Host
 
 if (Test-Path "$root\keep.txt") { return }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using SeafileSync.Folders;
 using SeafileSync.Local;
 using SeafileSync.Sync;
 
@@ -20,6 +21,9 @@ public enum PlaceProblem
 
     /// <summary>It belongs to OneDrive or a program like it, which would send the drives to its own server.</summary>
     InOtherCloud,
+
+    /// <summary>It is synced with the server itself, so everything in the drives would be sent there once more.</summary>
+    InSyncedFolder,
 
     /// <summary>This person may not make folders in it.</summary>
     NotAllowed,
@@ -44,7 +48,8 @@ public static class DrivePlace
 {
     /// <summary>Finds out whether drives can be kept in a folder.</summary>
     /// <param name="folder">The folder that the person chose.</param>
-    public static PlaceProblem FindProblem(string folder)
+    /// <param name="synced">The folders of this computer that are synced, for every account.</param>
+    public static PlaceProblem FindProblem(string folder, IReadOnlyList<string> synced)
     {
         if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder))
         {
@@ -68,6 +73,13 @@ public static class DrivePlace
             if (!disk.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase))
             {
                 return PlaceProblem.WrongFormat;
+            }
+
+            string real = WindowsDisk.RealPath(folder) ?? folder;
+
+            if (synced.Any(other => FolderChoice.IsIn(real, other)))
+            {
+                return PlaceProblem.InSyncedFolder;
             }
 
             if (SyncRoots.IsInDrive(folder))

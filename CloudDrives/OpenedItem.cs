@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using SeafileSync.Objects;
@@ -30,8 +29,6 @@ internal sealed unsafe class OpenedItem : IDisposable
 {
     /// <summary>The most Windows keeps with a placeholder.</summary>
     private const int LongestIdentity = 4096;
-
-    private const uint Synchronize = 0x00100000;
 
     private readonly SafeFileHandle _handle;
     private bool _hasNewContents;
@@ -94,43 +91,23 @@ internal sealed unsafe class OpenedItem : IDisposable
     {
         // This asks for the right to change the item's permissions rather than to write to it. Cloud Files accepts
         // either, and in a read-only library only the first is allowed.
-        uint access = (uint)(FILE_ACCESS_RIGHTS.FILE_READ_ATTRIBUTES | FILE_ACCESS_RIGHTS.WRITE_DAC) | Synchronize;
-        FILE_SHARE_MODE sharing = FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE | FILE_SHARE_MODE.FILE_SHARE_DELETE;
+        FILE_ACCESS_RIGHTS access = FILE_ACCESS_RIGHTS.FILE_READ_ATTRIBUTES | FILE_ACCESS_RIGHTS.WRITE_DAC;
+        FILE_SHARE_MODE sharing = FileHandles.ShareAll;
 
         if (others != Others.MayWrite)
         {
             // Windows only compares sharing between programs that asked for the contents, so ask for them.
-            access |= (uint)FILE_ACCESS_RIGHTS.FILE_READ_DATA;
-            sharing = others == Others.StayOut ? FILE_SHARE_MODE.FILE_SHARE_NONE : FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_DELETE;
+            access |= FILE_ACCESS_RIGHTS.FILE_READ_DATA;
+            sharing = others == Others.StayOut ? FILE_SHARE_MODE.FILE_SHARE_NONE : FileHandles.ShareReading;
         }
 
         if (toDelete)
         {
-            access |= (uint)FILE_ACCESS_RIGHTS.DELETE;
+            access |= FILE_ACCESS_RIGHTS.DELETE;
         }
 
-        SafeFileHandle handle = PInvoke.CreateFile(
-            Placeholders.LongPath(path),
-            access,
-            sharing,
-            null,
-            FILE_CREATION_DISPOSITION.OPEN_EXISTING,
-            FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT,
-            null);
-
-        if (!handle.IsInvalid)
-        {
-            return new OpenedItem(handle);
-        }
-
-        int error = Marshal.GetLastPInvokeError();
-        handle.Dispose();
-        return error is (int)WIN32_ERROR.ERROR_FILE_NOT_FOUND or (int)WIN32_ERROR.ERROR_PATH_NOT_FOUND ? null : throw Failure(error);
+        return FileHandles.Open(path, access, sharing) is { } handle ? new OpenedItem(handle) : null;
     }
-
-    /// <summary>Whether opening failed because a program has the item open in a way that does not go with it.</summary>
-    public static bool IsInUse(IOException e) =>
-        (e.HResult & 0xFFFF) is (int)WIN32_ERROR.ERROR_SHARING_VIOLATION or (int)WIN32_ERROR.ERROR_LOCK_VIOLATION;
 
     public void Dispose() => _handle.Dispose();
 
@@ -225,22 +202,7 @@ internal sealed unsafe class OpenedItem : IDisposable
     /// a folder that is not empty.
     /// </summary>
     /// <exception cref="IOException">Windows refused.</exception>
-    public void Delete()
-    {
-        FILE_DISPOSITION_INFO_EX info = new()
-        {
-            Flags = FILE_DISPOSITION_INFO_EX_FLAGS.FILE_DISPOSITION_FLAG_DELETE
-                | FILE_DISPOSITION_INFO_EX_FLAGS.FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
-                | FILE_DISPOSITION_INFO_EX_FLAGS.FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-        };
-
-        if (!PInvoke.SetFileInformationByHandle(Handle, FILE_INFO_BY_HANDLE_CLASS.FileDispositionInfoEx, &info, (uint)sizeof(FILE_DISPOSITION_INFO_EX)))
-        {
-            throw Failure(Marshal.GetLastPInvokeError());
-        }
-    }
-
-    private static IOException Failure(int error) => new(new Win32Exception(error).Message, unchecked((int)0x80070000) | error);
+    public void Delete() => FileHandles.Delete(_handle);
 
     private void SetKept(CF_PIN_STATE state) =>
         PInvoke.CfSetPinState(Handle, state, CF_SET_PIN_FLAGS.CF_SET_PIN_FLAG_NONE, null).ThrowOnFailure();
@@ -254,7 +216,7 @@ internal sealed unsafe class OpenedItem : IDisposable
         {
             int error = Marshal.GetLastPInvokeError();
             Dispose();
-            throw Failure(error);
+            throw FileHandles.Failure(error);
         }
 
         long written = ((long)file.ftLastWriteTime.dwHighDateTime << 32) | (uint)file.ftLastWriteTime.dwLowDateTime;

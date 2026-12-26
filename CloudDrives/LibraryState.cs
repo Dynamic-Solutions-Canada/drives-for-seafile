@@ -29,17 +29,32 @@ public enum LibraryTrouble
     /// </summary>
     LeftBehind,
 
+    /// <summary>
+    /// A synced folder is not there, for example because its disk is not connected. Nothing counts as deleted because of that,
+    /// and it goes on by itself once the folder is back.
+    /// </summary>
+    FolderMissing,
+
+    /// <summary>Another folder is in the place of the one that was chosen for syncing. The person has to say whether it is to be used.</summary>
+    FolderReplaced,
+
+    /// <summary>The folder on the server that a folder here is synced with is not there any more, or has another name.</summary>
+    CloudFolderGone,
+
+    /// <summary>The disk of a synced folder is too full for what the server has.</summary>
+    DiskFull,
+
     /// <summary>Something else went wrong. The log says what, and it is tried again now and then.</summary>
     Other,
 }
 
 /// <summary>
-/// How one library in one drive is doing. It describes the present and replaces what was said before, so nothing has
+/// How one library in one drive, or one synced folder, is doing. It describes the present and replaces what was said before, so nothing has
 /// to be cleared by anyone.
 /// </summary>
-/// <param name="DriveKey">The drive.</param>
+/// <param name="DriveKey">The drive, or <see cref="SeafileSync.Folders.FolderPair.StateKey"/> of a synced folder.</param>
 /// <param name="LibraryId">The library. Empty for a new folder that could not be made into one yet.</param>
-/// <param name="Name">Its folder in the drive.</param>
+/// <param name="Name">Its folder in the drive, or the synced folder.</param>
 public sealed record LibraryState(string DriveKey, string LibraryId, string Name)
 {
     /// <summary>True while files are being sent or changes made, once that takes longer than a moment.</summary>
@@ -60,8 +75,16 @@ public sealed record LibraryState(string DriveKey, string LibraryId, string Name
     /// </summary>
     public bool HoldsDeletions { get; init; }
 
+    /// <summary>
+    /// True when so much of a synced folder was deleted on the server, or all of it, that it stays here until someone agrees.
+    /// </summary>
+    public bool HoldsRemovals { get; init; }
+
     public LibraryTrouble Trouble { get; init; }
 
+    /// <summary>Whether this is a synced folder and not a library in a drive.</summary>
+    public bool IsFolder => SeafileSync.Folders.FolderPair.IsKey(DriveKey);
+
     /// <summary>True when there is something to say about it.</summary>
-    public bool IsNoteworthy => IsSyncing || Waiting > 0 || NotAllowed > 0 || HoldsDeletions || Trouble != LibraryTrouble.None;
+    public bool IsNoteworthy => IsSyncing || Waiting > 0 || NotAllowed > 0 || HoldsDeletions || HoldsRemovals || Trouble != LibraryTrouble.None;
 }

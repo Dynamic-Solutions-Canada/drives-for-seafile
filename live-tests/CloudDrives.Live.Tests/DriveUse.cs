@@ -96,7 +96,7 @@ internal abstract class DriveUse(HostControl host)
         }
     }
 
-    private static IReadOnlyList<string> TryReadAll(string folder)
+    protected static IReadOnlyList<string> TryReadAll(string folder)
     {
         try
         {
@@ -159,6 +159,34 @@ internal abstract class DriveUse(HostControl host)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    protected static bool IsReadOnly(string path) => File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly);
+
+    protected static bool IsRefused(Action action)
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>A file's contents, or null while it is just being replaced.</summary>
+    protected static string? ReadOrNothing(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (IOException)
+        {
+            return null;
         }
     }
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using SeafileSync.Sync;
 using Windows.Win32;
@@ -19,27 +18,10 @@ namespace CloudDrives;
 /// <param name="Modified">When it was last changed, in seconds since 1970 (UTC).</param>
 internal readonly record struct ListedItem(string Name, FileAttributes Attributes, uint Tag, long Size, long Modified)
 {
-    // Windows marks special items with these numbers. See "Reparse Point Tags" in its documentation.
-    private const uint PointsElsewhere = 0x20000000;
-    private const uint CloudTag = 0x9000001A;
-    private const uint CloudTagMask = 0xFFFF0FFF;
-    private const uint CompressedByWindows = 0x80000017;
-    private const uint Deduplicated = 0x80000013;
-
     public bool IsFolder => Attributes.HasFlag(FileAttributes.Directory);
 
-    /// <summary>
-    /// What the item is to the sync. Everything that is not certain to be an ordinary file or folder counts as a link,
-    /// which is left alone.
-    /// </summary>
-    public LocalKind Kind
-    {
-        get
-        {
-            bool isPlain = Tag is 0 or CompressedByWindows or Deduplicated || (Tag & CloudTagMask) == CloudTag;
-            return !isPlain || (Tag & PointsElsewhere) != 0 ? LocalKind.Link : IsFolder ? LocalKind.Folder : LocalKind.File;
-        }
-    }
+    /// <inheritdoc cref="ItemKinds.Of"/>
+    public LocalKind Kind => ItemKinds.Of(Attributes, Tag);
 
     public bool IsPlaceholder => State.HasFlag(CF_PLACEHOLDER_STATE.CF_PLACEHOLDER_STATE_PLACEHOLDER);
 
@@ -72,7 +54,7 @@ internal readonly record struct ListedItem(string Name, FileAttributes Attribute
 
         if ((nint)search.Value == -1)
         {
-            throw Error(Marshal.GetLastPInvokeError());
+            throw FileHandles.Failure(Marshal.GetLastPInvokeError());
         }
 
         try
@@ -91,7 +73,7 @@ internal readonly record struct ListedItem(string Name, FileAttributes Attribute
             int error = Marshal.GetLastPInvokeError();
 
             // Half a folder must never pass for a whole one, or the rest would look deleted.
-            return error == (int)WIN32_ERROR.ERROR_NO_MORE_FILES ? items : throw Error(error);
+            return error == (int)WIN32_ERROR.ERROR_NO_MORE_FILES ? items : throw FileHandles.Failure(error);
         }
         finally
         {
@@ -112,6 +94,4 @@ internal readonly record struct ListedItem(string Name, FileAttributes Attribute
             ((long)data->nFileSizeHigh << 32) | data->nFileSizeLow,
             FileDates.ToSeconds(written));
     }
-
-    private static IOException Error(int code) => new(new Win32Exception(code).Message, unchecked((int)0x80070000) | code);
 }

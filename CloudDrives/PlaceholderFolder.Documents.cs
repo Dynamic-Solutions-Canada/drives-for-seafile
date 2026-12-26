@@ -33,7 +33,7 @@ internal sealed partial class PlaceholderFolder : IDocumentFolder
         }
         catch (IOException e)
         {
-            return OpenedItem.IsInUse(e);
+            return FileHandles.IsInUse(e);
         }
     }
 

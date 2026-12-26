@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using SeafileSync.Sync;
 
 namespace CloudDrives;
@@ -9,19 +8,12 @@ namespace CloudDrives;
 /// screen. Waiting until they are closed could mean a whole day without a copy on the server.
 /// </summary>
 /// <remarks>
-/// A file that is still being written, such as a download, must not be sent half done. So its contents have to be the
-/// same at two looks some time apart. Windows also cannot vouch for a file while a program may write to it, so what was
+/// <see cref="SettledContents"/> finds out when that is safe. Windows also cannot vouch for a file while a program may write to it, so what was
 /// sent is remembered here until the file is closed and can be marked.
 /// </remarks>
 internal sealed class FilesInUse
 {
-    /// <summary>Larger files wait until they are closed, because each look reads all of the file into memory.</summary>
-    private const long LargestFile = 64 * 1024 * 1024;
-
-    /// <summary>How long the contents have to stay the same.</summary>
-    private static readonly TimeSpan LongEnough = TimeSpan.FromSeconds(10);
-
-    private readonly ConcurrentDictionary<string, Look> _looks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SettledContents _settled = new(TimeProvider.System);
     private readonly ConcurrentDictionary<long, SentFile> _sent = [];
 
     /// <summary>Opens a file to send it, if its contents have settled.</summary>
@@ -31,23 +23,14 @@ internal sealed class FilesInUse
     {
         using OpenedItem? item = OpenedItem.Open(path, Others.MayWrite);
 
-        if (item is null || item.Size > LargestFile)
+        if (item is null)
         {
-            _looks.TryRemove(path, out _);
+            _settled.Forget(path);
             return null;
         }
 
-        byte[] contents = Read(path, item.Size);
-        string hash = Convert.ToHexString(SHA256.HashData(contents));
-        Look look = _looks.AddOrUpdate(path, new Look(hash, DateTime.UtcNow), (_, last) => last.Hash == hash ? last : new Look(hash, DateTime.UtcNow));
-
-        if (DateTime.UtcNow - look.Since < LongEnough)
-        {
-            return null;
-        }
-
-        _looks.TryRemove(path, out _);
-        return new LocalFile(new MemoryStream(contents), contents.Length, item.Modified, item.Stamp) { IsCopy = true };
+        byte[]? contents = _settled.Read(path, item.Size, () => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        return contents is null ? null : new LocalFile(new MemoryStream(contents), contents.Length, item.Modified, item.Stamp) { IsCopy = true };
     }
 
     /// <summary>Remembers what was sent of a file that is still open.</summary>
@@ -93,17 +76,6 @@ internal sealed class FilesInUse
             }
         }
     }
-
-    private static byte[] Read(string path, long size)
-    {
-        using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        byte[] contents = new byte[size];
-        file.ReadExactly(contents);
-        return contents;
-    }
-
-    /// <summary>What a file held when it was first seen that way.</summary>
-    private sealed record Look(string Hash, DateTime Since);
 
     private sealed record SentFile(string Path, PlaceholderIdentity Identity, string Stamp);
 }

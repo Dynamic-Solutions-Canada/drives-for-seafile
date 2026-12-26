@@ -15,6 +15,22 @@
   <ItemGroup>
     <Compile Include="../../tests/Shared/*.cs" LinkBase="Shared" />
     <Compile Include="../SeafileSync.Live.Tests/TestServer.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <!-- How ordinary folders are synced is tested on Linux with that machine's disk. The same scenarios run here with the
+       disk of Windows, as the app uses it. -->
+  <PropertyGroup>
+    <Pretend>../../tests/SeafileSync.Format.Tests</Pretend>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../tests/RealFolders/*.cs" Exclude="../../tests/RealFolders/*Linux*.cs" LinkBase="RealFolders" />
+    <Compile Include="$(Pretend)/Computer.cs;$(Pretend)/Pretend*.cs;$(Pretend)/Ordinary*.cs" LinkBase="RealFolders" />
+    <Compile Include="$(Pretend)/SyncTests.cs;$(Pretend)/Random*.cs;$(Pretend)/TroubleTests.cs;$(Pretend)/PlaceTests.cs;$(Pretend)/StopTests.cs" LinkBase="RealFolders" />
+    <Compile Include="$(Pretend)/DocumentTests.cs;$(Pretend)/UnsentTests.cs;$(Pretend)/PauseTests.cs" LinkBase="RealFolders" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Content Include="AppxManifest.xml;logo.png" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../CloudDrives/CloudDrives.csproj" />
   </ItemGroup>
