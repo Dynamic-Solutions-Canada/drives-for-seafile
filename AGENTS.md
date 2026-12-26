@@ -24,11 +24,12 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | One account's drives: when to check, what to show | `CloudDrives/AccountDrives.cs` |
 | Syncing ordinary folders: recognising files, downloads, what may be chosen | `SeafileSync/Folders/`, `SeafileSync/Sync/PairedFolder.cs`; what to leave out in `Local/IgnoreRules.cs` |
 | The same on Windows: the folders of an account, the disk | `CloudDrives/SyncedFolder.cs`, `SyncedFolderSet.cs`, `FolderPlace.cs`, `WindowsDisk.cs`, `FileHandles.cs`, `BriefFile.cs`, `ItemKinds.cs` |
+| Windows' own folders such as Documents, and the kind of disk a folder is on | `CloudDrives/UsualFolders.cs`, `DiskKind.cs` |
 | What libraries in drives and synced folders have in common: rounds, locks, notices | `CloudDrives/SyncedPlace.cs`; which libraries are gone in `GoneLibraries.cs` |
 | One drive and its libraries, new libraries, renamed ones | `CloudDrives/MountedDrive.cs`, `LibrarySet.cs`, `LibraryFolder.cs` |
 | Taking drives and libraries away without losing files | `CloudDrives/DriveRemoval.cs`, `LeftBehind.cs`; what the app asks first in `DrivesForSeafile/Controls/RemovalDialog.cs` |
-| Where drives are kept, and folders that are in the way | `CloudDrives/DrivePlace.cs` |
-| Answering Windows | `CloudDrives/DriveConnection.cs`, `Question.cs`; refusing downloads on a full disk in `DiskRoom.cs` |
+| Where drives are kept, folders that are in the way, and one that was renamed | `CloudDrives/DrivePlace.cs`, `LostFolder.cs` |
+| Answering Windows | `CloudDrives/DriveConnection.cs`, `Question.cs`, `NoContents.cs` for a drive that is being taken away; refusing downloads on a full disk in `DiskRoom.cs` |
 | Commands in Explorer's menu, and pictures of online files | `CloudDrives/Explorer/`; the app's texts and class IDs for them in `DrivesForSeafile/Services/ExplorerCommands.cs` |
 | Links to share, pictures and website pages of single files | `SeafileSync/Web/ItemClient.cs`; the window in `DrivesForSeafile/Windows/ShareWindow.xaml(.cs)` |
 | What is not on the server yet, and why | `SeafileSync/Sync/UnsentList.cs`; the page in `DrivesForSeafile/Pages/WaitingPage.xaml(.cs)` |
@@ -59,6 +60,9 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 - **What this app does itself raises none of Windows' questions,** so moving a folder with online files out of a drive from inside the app leaves files nobody can open.
 - **Registering a drive fails now and then for no reason;** `SyncRoots` tries again. A drive can only be registered by an installed package, never by a program started from a folder.
 - **Explorer's menu has one entry for the app, "Seafile", and the commands are under it** (`CloudDrives/Explorer/CommandGroup.cs`). If the package manifest named several, Windows would put them under the app's name. The class IDs of that entry and of the maker of pictures are in three places: the manifest twice, and the code. The Windows tests have a manifest of their own. Windows waits for its answers while the menu opens, so they come from memory and never from the server.
+- **Do not open the folder of a drive that was just registered before it is connected.** Even asking for its number makes Windows answer "the cloud file provider is not running" until it is connected. This happens only while the app has no other drive connected, so it shows at the first drive of a start and when signing out, and seldom in tests. `MountedDrive` connects first and opens its libraries after that; questions from Windows wait meanwhile.
+- **Windows does not list a drive whose folder is missing,** although it still has it. `MountedDrive.MountAsync` looks for the folder first and asks again.
+- **What the app remembers has a version** (`StateDatabase`). Until the first release a new one starts afresh; from then on it has to convert the old one.
 - **Taking a drive away deletes everything in it that is not downloaded.** Never do it because something is missing from an answer.
 - **`AccountService` belongs to the interface's thread.** `AccountDrives` does its work on its own and raises `Changed` from any thread.
 - **The app's name shows only in the Store, the list of apps and the settings window.** Everything else says "Seafile": use `AboutContent.ShownName`.
@@ -76,6 +80,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Always | Design, limits, where data is |
 | [docs/data-safety.md](docs/data-safety.md) | Changing how files are synced, removed or remembered | `SeafileSync/Sync/`, `Local/`, `Contents/`, `CloudDrives/` |
 | [docs/protocol.md](docs/protocol.md) | Changing a request or a stored format | `SeafileSync/Web/`, `Protocol/`, `Objects/`, `Contents/` |
+| [docs/known-faults.md](docs/known-faults.md) | Changing how files are synced, or meeting a fault that may be known elsewhere | What went wrong in other sync programs, and where this app stands |
 | [docs/official-apps.md](docs/official-apps.md) | Choosing what to build next, or building what the official programs have | Features and known faults to compare with |
 | [docs/development.md](docs/development.md) | Building, testing, packaging | Commands, tests, package |
 | [WinUI App Kit README](external/winui-app-kit/README.md) | Using any kit API or shared XAML | `external/winui-app-kit/**` (read only) |

@@ -38,7 +38,7 @@ After a change to `SeafileSync/Sync/`, search longer than `npm test` does. These
 | `TEST_PART` | `1/4` runs every fourth scenario, starting with the first, so that four runs side by side cover them all |
 | `TEST_LIMIT_SECONDS` | How long one scenario may take |
 
-For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. It first runs the checks for ordinary folders from `tests/` with the real disk, four parts side by side. After that come seven groups: `DiskScenarios` for what the app does to single files, `FolderScenarios` for synced folders, `DriveScenarios` for everyday use, `EditingScenarios` for changes, `LockScenarios` for locks and folder rights, `ExplorerScenarios` for pictures, menu commands, pausing and the list of unsent files, and `SafetyScenarios` for everything that could lose a file, such as the app being ended, a server in trouble or a full disk. [data-safety.md](data-safety.md) says which check proves what.
+For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. It first runs the checks for ordinary folders from `tests/` with the real disk, four parts side by side. After that come eight groups: `DiskScenarios` for what the app does to single files, `FolderScenarios` for synced folders, `DriveScenarios` for everyday use, `EditingScenarios` for changes, `LockScenarios` for locks and folder rights, `ExplorerScenarios` for pictures, menu commands, pausing and the list of unsent files, and `SafetyScenarios` for everything that could lose a file, such as the app being ended, a server in trouble or a full disk, and `FaultScenarios` for what went wrong in other programs ([known-faults.md](known-faults.md)). [data-safety.md](data-safety.md) says which check proves what.
 
 ## The throwaway server
 

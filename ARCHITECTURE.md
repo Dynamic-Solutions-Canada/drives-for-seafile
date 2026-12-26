@@ -94,7 +94,8 @@ Only servers of the Professional edition have them. `RulesWatch` asks every 30 s
 - **A synced folder belongs to the person.** No uninstall, sign-out or removal of drives deletes anything in it. A round that would empty it, or the server's side of it, stops and asks however few files there are, and so does one that would delete more than 500 on either side.
 - **The same folder is never synced by two programs at once.** One that OneDrive, the official Seafile program or this app has already is refused.
 - **Links are never followed,** never sent, and never reported as errors. A server folder with the same name is never written through one.
-- **`desktop.ini`, `Thumbs.db` and `.DS_Store` stay out,** because every computer writes its own.
+- **`desktop.ini`, `Thumbs.db` and `.DS_Store` stay out,** because every computer writes its own. So do the small files that programs put beside an open document, unfinished downloads of browsers and AutoCAD's automatic copies.
+- **What the server has stays synced,** also when its name is one that is left out. Leaving something out never deletes it.
 
 ## How problems are shown
 
@@ -125,10 +126,10 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Looking for changes on the server | every 30 seconds | A change there shows up that much later at most |
 | Sending changes made here | after 2 seconds of quiet, 10 at most | |
 | Space on the disk that downloads leave free | 100 MB | An online file that does not fit is refused, and the Drives page says why until there is room |
-| Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back. The tray icon and the page of the drive or folder ask. In a synced folder this counts for deletions on the server too, and for emptying it with any number of files |
+| Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back, also over a restart. The tray icon and the page of the drive or folder ask. In a synced folder this counts for deletions on the server too, and for emptying it with any number of files |
 | A deletion that is still going on | until nothing is deleted for 1.5 seconds, at most 1 minute | That library's other changes wait too |
 | Files open in a program | sent up to 64 MB, once unchanged for 10 seconds | Larger ones are sent when they are closed |
-| One save | 200 files or 256 MB | The rest follows in the next one, so that a large upload shows up bit by bit |
+| One save | 200 files or 256 MB that the server does not have yet, and 5000 files or 4 GB in all | The rest follows in the next one, so that a large upload shows up bit by bit |
 | Files sent side by side | 6 in each library, those over 1 MB one at a time | |
 | Libraries synced side by side | 3 | One large upload does not hold up the others |
 | Looking through a whole library for changes that Windows did not report | every 6 hours, and when Windows says it lost some | |
@@ -147,6 +148,10 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Sending the last changes before a drive is taken away | 60 seconds | What was not sent stays on this PC |
 | Looking for new libraries, and noticing that the server ended a sign-in | every 5 minutes, or at once from the tray menu | |
 | Server cannot be reached | tried again after 30, 60, 120 and then every 300 seconds | The tray icon fades. Downloaded files keep working |
+| Nothing moves in the middle of an upload | 60 seconds, and 3 minutes for the answer once everything was sent | It is tried again. A slow line that goes on is never cut off |
+| States of a library looked back through, to tell a server that was put back from a backup | 200, and as many from before the last one seen once 50 in a row look older | Beyond that the app takes the server's word |
+| How far ahead another computer's clock may have been | 90 days | A new state is dated after the one it follows. With more, this computer's own time counts |
+| A drive that Windows does not take | tried again every 5 minutes, or at once from the tray menu | The Drives page says so |
 | No answer in the middle of a download | 60 seconds | The program that opened the file gets an error and can try again |
 | Listing a folder | 50 seconds | The same. Windows itself gives up after 60 |
 | Files downloading at once for "always keep on this device" | 3 | |
