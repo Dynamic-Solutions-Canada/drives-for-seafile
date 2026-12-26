@@ -110,6 +110,7 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back. The tray icon and the Drives page ask |
 | A deletion that is still going on | until nothing is deleted for 1.5 seconds, at most 1 minute | That library's other changes wait too |
 | Files open in a program | sent up to 64 MB, once unchanged for 10 seconds | Larger ones are sent when they are closed |
+| The app's own name is only in the Store, the list of apps and the settings window. Explorer's menu, the tray, messages and folders say "Seafile" | People think of what they use, not of the program that shows it |
 | One save | 200 files or 256 MB | The rest follows in the next one, so that a large upload shows up bit by bit |
 | Files sent side by side | 6 in each library, those over 1 MB one at a time | |
 | Libraries synced side by side | 3 | One large upload does not hold up the others |

@@ -53,12 +53,13 @@
         <!-- Starts with Windows, because a file that isn't on the PC can only be opened while the app runs. -->
         <!-- desktop: (not uap:) namespace - makeappx rejects uap: startup tasks for full-trust apps. -->
         <desktop:Extension Category="windows.startupTask">
-          <desktop:StartupTask TaskId="DrivesForSeafileStartup" Enabled="true" DisplayName="Drives for Seafile" />
+          <desktop:StartupTask TaskId="DrivesForSeafileStartup" Enabled="true" DisplayName="Seafile" />
         </desktop:Extension>
 
         <!-- Makes Windows remove the drives when the app is uninstalled. The schema wants the handlers named, but the app
              has only the one for pictures: the class ID of the other three belongs to nothing, and Windows goes on
-             without them. The verbs are the commands in Explorer's menu. All of them are in DrivesForSeafile/Services/ExplorerCommands.cs. -->
+             without them. The verb is the entry in Explorer's menu that has all commands under it: with several verbs, Windows
+             would put them under the app's name instead. The class IDs are in DrivesForSeafile/Services/ExplorerCommands.cs. -->
         <desktop3:Extension Category="windows.cloudFiles">
           <desktop3:CloudFiles IconResource="Images\StoreLogo.png">
             <desktop3:CustomStateHandler Clsid="7B1C5E0A-3D52-4E0B-8F0B-5A8F2C64D913" />
@@ -66,10 +67,7 @@
             <desktop3:ExtendedPropertyHandler Clsid="7B1C5E0A-3D52-4E0B-8F0B-5A8F2C64D913" />
             <desktop3:BannersHandler Clsid="7B1C5E0A-3D52-4E0B-8F0B-5A8F2C64D913" />
             <desktop3:CloudFilesContextMenus>
-              <desktop3:Verb Id="Share" Clsid="5D8E2B71-9A3C-4F06-B1E4-C7206D9F8A13" />
-              <desktop3:Verb Id="Versions" Clsid="0A7F94C6-E25B-4D18-9C73-3B61F5D8E042" />
-              <desktop3:Verb Id="Website" Clsid="E61C38A9-4B70-4259-A8D2-96F40B7E1C5D" />
-              <desktop3:Verb Id="Lock" Clsid="B3E6D1F4-52C8-4A07-8E1B-97D40A6C2F35" />
+              <desktop3:Verb Id="Menu" Clsid="4C97E0A2-1F6D-4B35-8E09-7D3A5C82B6F1" />
             </desktop3:CloudFilesContextMenus>
           </desktop3:CloudFiles>
         </desktop3:Extension>
@@ -78,11 +76,8 @@
              it only says that there is nothing to offer. -->
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer Executable="DrivesForSeafile.exe" Arguments="--explorer-menu" DisplayName="Drives for Seafile">
-              <com:Class Id="5D8E2B71-9A3C-4F06-B1E4-C7206D9F8A13" DisplayName="Share" />
-              <com:Class Id="0A7F94C6-E25B-4D18-9C73-3B61F5D8E042" DisplayName="Versions" />
-              <com:Class Id="E61C38A9-4B70-4259-A8D2-96F40B7E1C5D" DisplayName="Website" />
-              <com:Class Id="B3E6D1F4-52C8-4A07-8E1B-97D40A6C2F35" DisplayName="Lock" />
+            <com:ExeServer Executable="DrivesForSeafile.exe" Arguments="--explorer-menu" DisplayName="Seafile">
+              <com:Class Id="4C97E0A2-1F6D-4B35-8E09-7D3A5C82B6F1" DisplayName="Menu" />
               <com:Class Id="92D4F0B3-7E16-4C8A-8F25-D05A1B9C6E37" DisplayName="Pictures" />
             </com:ExeServer>
           </com:ComServer>

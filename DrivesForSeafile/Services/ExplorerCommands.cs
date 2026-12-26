@@ -19,14 +19,17 @@ internal static class ExplorerCommands
     private const uint WarningIcon = 0x30;
     private const uint InFront = 0x10000;
 
-    /// <summary>The command that locks a file, as the package manifest calls it. Never changes.</summary>
-    private static readonly Guid Lock = new("B3E6D1F4-52C8-4A07-8E1B-97D40A6C2F35");
+    /// <summary>The entry in the menu under which the commands are, as the package manifest calls it. Never changes.</summary>
+    private static readonly Guid Menu = new("4C97E0A2-1F6D-4B35-8E09-7D3A5C82B6F1");
 
-    /// <summary>The same for the commands about a single file, folder or library, and for the maker of pictures.</summary>
+    /// <summary>The maker of pictures, likewise.</summary>
+    private static readonly Guid Thumbnails = new("92D4F0B3-7E16-4C8A-8F25-D05A1B9C6E37");
+
+    /// <summary>The commands. Only the menu itself uses these IDs.</summary>
+    private static readonly Guid Lock = new("B3E6D1F4-52C8-4A07-8E1B-97D40A6C2F35");
     private static readonly Guid Share = new("5D8E2B71-9A3C-4F06-B1E4-C7206D9F8A13");
     private static readonly Guid Versions = new("0A7F94C6-E25B-4D18-9C73-3B61F5D8E042");
     private static readonly Guid Website = new("E61C38A9-4B70-4259-A8D2-96F40B7E1C5D");
-    private static readonly Guid Thumbnails = new("92D4F0B3-7E16-4C8A-8F25-D05A1B9C6E37");
 
     /// <summary>Whether Windows started this program for Explorer alone, while the app is not running.</summary>
     public static bool IsAskedWhileClosed => Environment.GetCommandLineArgs().Contains(ExplorerParts.Argument);
@@ -38,22 +41,28 @@ internal static class ExplorerCommands
     {
         IEnumerable<AccountDrives> Drives() => accounts.Sessions.Select(session => session.Shown);
 
-        MenuCommand Command(Guid classId, string text, Func<DriveItem, bool> fits, Action<ItemClient, DriveItem> choose) =>
-            ItemCommand.Create(classId, Drives, () => UiText.Get(text), fits, (drives, item) => Choose(accounts, drives, item, choose));
+        MenuCommand Command(Guid id, string text, Func<DriveItem, bool> fits, Action<ItemClient, DriveItem> choose) =>
+            ItemCommand.Create(id, Drives, () => UiText.Get(text), fits, (drives, item) => Choose(accounts, drives, item, choose));
 
-        return new ExplorerParts(
+        MenuGroup menu = new(
+            Menu,
+            AboutContent.ShownName,
+            AccountSession.DriveIcon,
             [
                 LockCommand.Create(Lock, Drives, TextFor, ShowFailure),
                 Command(Share, "menu.share", _ => true, (server, item) => interfaceQueue.TryEnqueue(() => ShareWindow.Show(server, item))),
                 Command(Versions, "menu.versions", item => !item.IsFolder, (server, item) => _ = OpenAsync(server, ItemClient.VersionsPageOf(item.LibraryId, item.Path))),
                 Command(Website, "menu.website", _ => true, (server, item) => _ = OpenAsync(server, ItemClient.PageOf(item.LibraryId, item.Path, item.IsFolder))),
-            ],
+            ]);
+
+        return new ExplorerParts(
+            menu,
             Thumbnails,
             new ThumbnailSource(() => accounts.Sessions.Select(session => (session.Shown, session.Items))));
     }
 
     /// <summary>Says for the app that is not running that there is nothing to offer, and returns after a few seconds.</summary>
-    public static void AnswerWhileClosed() => ExplorerParts.AnswerForClosedApp([Lock, Share, Versions, Website], Thumbnails);
+    public static void AnswerWhileClosed() => ExplorerParts.AnswerForClosedApp(Menu, Thumbnails);
 
     /// <summary>Goes on with a command, unless the server does not know the file yet.</summary>
     private static void Choose(AccountService accounts, AccountDrives drives, DriveItem item, Action<ItemClient, DriveItem> choose)
@@ -102,7 +111,7 @@ internal static class ExplorerCommands
     }
 
     /// <summary>Shows a message in front of Explorer, and returns once it was closed.</summary>
-    private static void Tell(string text) => _ = MessageBoxW(0, text, AboutContent.ProductName, WarningIcon | InFront);
+    private static void Tell(string text) => _ = MessageBoxW(0, text, AboutContent.ShownName, WarningIcon | InFront);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int MessageBoxW(nint owner, string text, string title, uint kind);

@@ -32,7 +32,7 @@ public sealed partial class ShareWindow : Window
         _server = server;
         _item = item;
         Title = UiText.Format("share.title", ("name", item.Name));
-        Caption.Title = AboutContent.ProductName;
+        Caption.Title = AboutContent.ShownName;
         NameText.Text = Title;
         WarningText.Text = UiText.Get(item.IsFolder ? "share.warning-folder" : "share.warning");
         WindowChrome.SetUpSettingsWindow(this, Caption, App.IconPath, null, defaultWidthDip: 500, defaultHeightDip: 560, minWidthDip: 380, minHeightDip: 320);

@@ -17,14 +17,21 @@ internal static class DriveHost
 {
     public const string PipeName = "cloud-drives-test";
 
-    /// <summary>What the test's package manifest calls the command that locks files.</summary>
-    public static readonly Guid LockCommandId = new("4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73");
+    /// <summary>The text of the entry in the menu that has the commands under it.</summary>
+    public const string MenuTitle = "Test drives";
 
-    /// <summary>The same for a command about a single item, and for the maker of pictures.</summary>
-    public static readonly Guid ShareCommandId = new("A95D0C3E-62F7-4B18-B3D4-1E8F70C9A256");
+    /// <summary>The icon of that entry.</summary>
+    public const string MenuIcon = @"C:\Windows\System32\imageres.dll,-33";
+
+    /// <summary>What the test's package manifest calls that entry, and the maker of pictures.</summary>
+    public static readonly Guid MenuId = new("D26A81F5-0C4E-4973-BE58-39F7A1C0D4E6");
     public static readonly Guid ThumbnailsId = new("7C2B95D8-31E6-4FA0-8D47-B0A9E5C6F214");
 
     /// <summary>What the command about a single item was last chosen for.</summary>
+    /// <summary>The command that locks files, and one about a single item.</summary>
+    public static readonly Guid LockCommandId = new("4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73");
+    public static readonly Guid ShareCommandId = new("A95D0C3E-62F7-4B18-B3D4-1E8F70C9A256");
+
     private static volatile string _chosen = string.Empty;
 
     private static volatile HashSet<string> _on = [DriveLayout.MainKey];
@@ -65,13 +72,15 @@ internal static class DriveHost
 
             await using (AccountDrives drives = new(http, account, state, options))
             {
-                using ExplorerParts parts = new(
+                MenuGroup menu = new(
+                    MenuId,
+                    MenuTitle,
+                    MenuIcon,
                     [
                         LockCommand.Create(LockCommandId, () => [drives], offer => offer.ToString(), (_, _) => { }),
                         ItemCommand.Create(ShareCommandId, () => [drives], () => "Share", _ => true, (_, item) => _chosen = $"{item.LibraryId} '{item.Path}' {item.Name} {item.IsFolder} {item.IsOnServer}"),
-                    ],
-                    ThumbnailsId,
-                    new ThumbnailSource(() => [(drives, new ItemClient(http, token))]));
+                    ]);
+                using ExplorerParts parts = new(menu, ThumbnailsId, new ThumbnailSource(() => [(drives, new ItemClient(http, token))]));
                 drives.Start();
                 keepDownloaded = await ObeyAsync(drives, network);
             }

@@ -51,7 +51,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 - **Windows takes one answer per question about a folder.** It has to hold every item, also when there are thousands.
 - **What this app does itself raises none of Windows' questions,** so moving a folder with online files out of a drive from inside the app leaves files nobody can open.
 - **Registering a drive fails now and then for no reason;** `SyncRoots` tries again. A drive can only be registered by an installed package, never by a program started from a folder.
-- **A command in Explorer's menu has the same class ID in three places,** and so has the maker of pictures: the package manifest twice, and the code. The Windows tests have a manifest of their own. Windows waits for its answers while the menu opens, so they come from memory and never from the server.
+- **Explorer's menu has one entry for the app, "Seafile", and the commands are under it** (`CloudDrives/Explorer/CommandGroup.cs`). If the package manifest named several, Windows would put them under the app's name. The class IDs of that entry and of the maker of pictures are in three places: the manifest twice, and the code. The Windows tests have a manifest of their own. Windows waits for its answers while the menu opens, so they come from memory and never from the server.
 - **Taking a drive away deletes everything in it that is not downloaded.** Never do it because something is missing from an answer.
 - **`AccountService` belongs to the interface's thread.** `AccountDrives` does its work on its own and raises `Changed` from any thread.
 - Drive labels are "Seafile" and "Seafile - <department>", never with the person's, the server's or the app's name.
@@ -61,6 +61,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 
 [docs/development.md](docs/development.md) lists every command, what it proves and when to run it. The everyday ones are `npm run validate`, `npm run verify:desktop`, `npm run test:live` and `npm run test:live:windows`.
 
+- **The app's name shows only in the Store, the list of apps and the settings window.** Everything else says "Seafile": use `AboutContent.ShownName`.
 ## Guidance map
 
 | Document | Read when | Governs |

@@ -64,7 +64,7 @@ public sealed partial class MainWindow : Window
 
         // Windows keeps the first text it is given as the icon's name, in its settings and for screen readers, so that
         // one has no status in it.
-        _tray.Update(RenderTrayIcon(), AboutContent.ProductName);
+        _tray.Update(RenderTrayIcon(), AboutContent.ShownName);
 
         ExplorerParts explorer = ExplorerCommands.Start(Accounts, DispatcherQueue);
 
@@ -127,7 +127,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTrayIcon()
     {
-        _tray.Update(RenderTrayIcon(), $"{AboutContent.ProductName} – {AccountText.Summary(Accounts)}");
+        _tray.Update(RenderTrayIcon(), $"{AboutContent.ShownName} – {AccountText.Summary(Accounts)}");
     }
 
     private static byte[] RenderTrayIcon() =>

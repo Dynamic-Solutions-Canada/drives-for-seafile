@@ -4,8 +4,8 @@ using CloudDrives.Explorer;
 
 namespace CloudDrives.Tests;
 
-/// <summary>Asks for the app's command in the menu of a file the way Explorer does, from another program.</summary>
-internal static partial class AskedMenu
+/// <summary>Asks for the app's commands in the menu of a file the way Explorer does, from another program.</summary>
+internal static unsafe partial class AskedMenu
 {
     private const uint LocalServer = 4;
     private const uint Hidden = 2;
@@ -17,7 +17,19 @@ internal static partial class AskedMenu
     public static string TextFor(params string[] paths) => TextFor(DriveHost.LockCommandId, paths);
 
     /// <summary>The same for another command.</summary>
-    public static string TextFor(Guid classId, string[] paths) => With(classId, paths, (command, items) =>
+    public static string TextFor(Guid id, string[] paths) => With(paths, (group, items) => Under(group, id, command => TextOf(command, items)));
+
+    /// <summary>The same for the entry that has the commands under it.</summary>
+    public static string GroupTextFor(params string[] paths) => With(paths, TextOf);
+
+    /// <summary>The icon of that entry.</summary>
+    public static string GroupIconFor(params string[] paths) => With(paths, (group, items) =>
+    {
+        Marshal.ThrowExceptionForHR(group.GetIcon(items, out nint icon));
+        return Take(icon);
+    });
+
+    private static string TextOf(IExplorerCommand command, nint items)
     {
         Marshal.ThrowExceptionForHR(command.GetState(items, 0, out uint state));
 
@@ -27,34 +39,75 @@ internal static partial class AskedMenu
         }
 
         Marshal.ThrowExceptionForHR(command.GetTitle(items, out nint title));
-        string text = Marshal.PtrToStringUni(title)!;
-        Marshal.FreeCoTaskMem(title);
+        string text = Take(title);
         return state == Disabled ? text + " (disabled)" : text;
-    });
+    }
 
     /// <summary>Chooses the command for these files.</summary>
     public static void Choose(params string[] paths) => Choose(DriveHost.LockCommandId, paths);
 
     /// <summary>The same for another command.</summary>
-    public static void Choose(Guid classId, string[] paths) => With(classId, paths, (command, items) =>
+    public static void Choose(Guid id, string[] paths) => With(paths, (group, items) => Under(group, id, command =>
     {
         Marshal.ThrowExceptionForHR(command.Invoke(items, 0));
         return true;
-    });
+    }));
 
-    private static T With<T>(Guid classId, string[] paths, Func<IExplorerCommand, nint, T> use)
+    /// <summary>Finds one of the commands that are under the entry. While the app is closed there are none, and all are hidden.</summary>
+    private static T Under<T>(IExplorerCommand group, Guid id, Func<IExplorerCommand, T> use)
     {
-        Marshal.ThrowExceptionForHR(CoCreateInstance(classId, 0, LocalServer, typeof(IExplorerCommand).GUID, out nint command));
+        Marshal.ThrowExceptionForHR(group.EnumSubCommands(out nint list));
+        IEnumExplorerCommand commands = Take<IEnumExplorerCommand>(list);
+        nint found;
+        uint fetched;
+
+        while (commands.Next(1, &found, &fetched) == 0 && fetched == 1)
+        {
+            IExplorerCommand command = Take<IExplorerCommand>(found);
+            Marshal.ThrowExceptionForHR(command.GetCanonicalName(out Guid name));
+
+            if (name == id)
+            {
+                return use(command);
+            }
+        }
+
+        return typeof(T) == typeof(string) ? (T)(object)"(hidden)" : throw new InvalidOperationException("There is no such command.");
+    }
+
+    /// <summary>Takes over a text Windows handed out.</summary>
+    private static string Take(nint handed)
+    {
+        string text = Marshal.PtrToStringUni(handed)!;
+        Marshal.FreeCoTaskMem(handed);
+        return text;
+    }
+
+    /// <summary>Takes over something Windows handed out.</summary>
+    private static T Take<T>(nint handed)
+    {
+        try
+        {
+            return (T)Wrappers.GetOrCreateObjectForComInstance(handed, CreateObjectFlags.UniqueInstance);
+        }
+        finally
+        {
+            Marshal.Release(handed);
+        }
+    }
+
+    private static T With<T>(string[] paths, Func<IExplorerCommand, nint, T> use)
+    {
+        Marshal.ThrowExceptionForHR(CoCreateInstance(DriveHost.MenuId, 0, LocalServer, typeof(IExplorerCommand).GUID, out nint command));
         nint items = Select(paths);
 
         try
         {
-            return use((IExplorerCommand)Wrappers.GetOrCreateObjectForComInstance(command, CreateObjectFlags.UniqueInstance), items);
+            return use(Take<IExplorerCommand>(command), items);
         }
         finally
         {
             Marshal.Release(items);
-            Marshal.Release(command);
         }
     }
 

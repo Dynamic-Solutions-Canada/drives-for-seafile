@@ -9,18 +9,18 @@ public static class LockCommand
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
-    /// <param name="classId">What the app's package manifest calls the command.</param>
+    /// <param name="id">Tells the command from the others.</param>
     /// <param name="accounts">The accounts whose drives are shown. Asked from any thread.</param>
     /// <param name="textFor">The command's text for each thing that can be done.</param>
     /// <param name="failed">Told, on any thread, when the server refused or could not be reached, and whether it was to lock.</param>
     public static MenuCommand Create(
-        Guid classId,
+        Guid id,
         Func<IEnumerable<AccountDrives>> accounts,
         Func<LockOffer, string> textFor,
         Action<SeafileException, bool> failed)
     {
         return new MenuCommand(
-            classId,
+            id,
             paths => Find(paths) is { Offer: not LockOffer.None } found ? new MenuEntry(textFor(found.Offer), found.Offer != LockOffer.Wait) : null,
             paths => _ = Task.Run(() => SetAsync(paths)));
 

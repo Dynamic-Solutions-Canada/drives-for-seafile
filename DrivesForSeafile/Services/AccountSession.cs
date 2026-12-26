@@ -17,7 +17,7 @@ public sealed class AccountSession : IAsyncDisposable
     /// <summary>
     /// Windows' own picture of a network drive. The drives get the app's icon once there is a final one.
     /// </summary>
-    private const string DriveIcon = @"%SystemRoot%\system32\imageres.dll,-33";
+    internal const string DriveIcon = @"%SystemRoot%\system32\imageres.dll,-33";
 
     private readonly AccountStore _store;
     private readonly SeafileHttp _http;
@@ -63,7 +63,7 @@ public sealed class AccountSession : IAsyncDisposable
 
     /// <summary>The folder every drive's own folder is in. Explorer shows the drives by name, not as this folder.</summary>
     /// <param name="place">The folder that the person chose for it.</param>
-    public static string DrivesFolderIn(string place) => Path.Combine(place, SettingsManager.DataFolderName);
+    public static string DrivesFolderIn(string place) => Path.Combine(place, AboutContent.DrivesFolderName);
 
     public SavedAccount Saved { get; }
 

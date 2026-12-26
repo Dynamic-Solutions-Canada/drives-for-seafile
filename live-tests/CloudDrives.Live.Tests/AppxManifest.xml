@@ -25,16 +25,14 @@
             <desktop3:ExtendedPropertyHandler Clsid="C0A6F3D2-7E41-4B8A-9C5E-2F1A6D3B8E71" />
             <desktop3:BannersHandler Clsid="C0A6F3D2-7E41-4B8A-9C5E-2F1A6D3B8E71" />
             <desktop3:CloudFilesContextMenus>
-              <desktop3:Verb Id="Lock" Clsid="4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73" />
-              <desktop3:Verb Id="Share" Clsid="A95D0C3E-62F7-4B18-B3D4-1E8F70C9A256" />
+              <desktop3:Verb Id="Menu" Clsid="D26A81F5-0C4E-4973-BE58-39F7A1C0D4E6" />
             </desktop3:CloudFilesContextMenus>
           </desktop3:CloudFiles>
         </desktop3:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:ExeServer Executable="CloudDrives.Live.Tests.exe" Arguments="--explorer-menu" DisplayName="Cloud drives live tests">
-              <com:Class Id="4E0F6A57-0B7D-4C39-9D0E-6F5A2B8C1D73" DisplayName="Lock" />
-              <com:Class Id="A95D0C3E-62F7-4B18-B3D4-1E8F70C9A256" DisplayName="Share" />
+              <com:Class Id="D26A81F5-0C4E-4973-BE58-39F7A1C0D4E6" DisplayName="Menu" />
               <com:Class Id="7C2B95D8-31E6-4FA0-8D47-B0A9E5C6F214" DisplayName="Pictures" />
             </com:ExeServer>
           </com:ComServer>

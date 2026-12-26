@@ -55,7 +55,7 @@
   "menu.lock": "Lock for others",
   "menu.locked": "Locked by someone else",
   "menu.logs": "Open logs folder",
-  "menu.open": "Open Drives for Seafile",
+  "menu.open": "Open Seafile",
   "menu.pause": "Pause until I resume",
   "menu.pause-day": "Pause syncing for 8 hours",
   "menu.pause-hour": "Pause syncing for 1 hour",

@@ -1,16 +1,29 @@
+using SeafileSync.Drives;
 using WinUIAppKit.Pages;
 using WinUIAppKit.Updates;
 
 namespace DrivesForSeafile.Classes;
 
 /// <summary>
-/// What the kit's shared About page shows (UI-5, BRAND-8), and the one place the product's name, repository and privacy
+/// What the kit's shared About page shows (UI-5, BRAND-8), and the one place the product's names, repository and privacy
 /// policy are written (BRAND-5).
 /// </summary>
 internal static class AboutContent
 {
     /// <summary>The working name. The final one is chosen when it is reserved in the Store (BRAND-1).</summary>
     public const string ProductName = "Drives for Seafile";
+
+    /// <summary>
+    /// What people see everywhere except in the Store, the list of apps and the settings window: the tray, Explorer's menu,
+    /// messages and small windows. They think of what they use, not of the program that shows it.
+    /// </summary>
+    public const string ShownName = DriveLabels.Main;
+
+    /// <summary>
+    /// The folder in the person's own one that the drives are in. Not "Seafile" alone, which is where the official program
+    /// keeps its files. Never changes, or installed copies would lose their drives.
+    /// </summary>
+    public const string DrivesFolderName = "Seafile Drives";
 
     public const string RepoOwner = "Dynamic-Solutions-Canada";
 

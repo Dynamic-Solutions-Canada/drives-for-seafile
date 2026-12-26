@@ -73,6 +73,9 @@ internal sealed class LockScenarios(TestServer administrator, TestServer person,
         Equal("Lock", AskedMenu.TextFor(a), "for a free file");
         Equal("(hidden)", AskedMenu.TextFor(folder), "for a folder");
         Equal("(hidden)", AskedMenu.TextFor(Environment.SystemDirectory), "for something in no drive");
+        Equal("(hidden)", AskedMenu.GroupTextFor(Environment.SystemDirectory), "the whole entry for something in no drive");
+        Equal(DriveHost.MenuTitle, AskedMenu.GroupTextFor(a), "the entry the commands are under");
+        Equal(DriveHost.MenuIcon, AskedMenu.GroupIconFor(a), "the icon of that entry");
 
         AskedMenu.Choose(a, b);
         await LockIsAsync(library, "Plans/a.txt", "mine", "the first is locked");
@@ -87,6 +90,7 @@ internal sealed class LockScenarios(TestServer administrator, TestServer person,
         // Closed, the app is not started because a menu opens, and nothing is offered.
         await Host.StopAsync();
         Equal("(hidden)", AskedMenu.TextFor(b), "while the app is closed");
+        Equal("(hidden)", AskedMenu.GroupTextFor(b), "the whole entry while the app is closed");
         await Host.StartAsync();
         await RefreshUntilAsync(() => AskedMenu.TextFor(b) == "Unlock", "the menu works again");
         AskedMenu.Choose(b);

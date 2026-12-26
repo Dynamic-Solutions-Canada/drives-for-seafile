@@ -7,7 +7,7 @@ using SeafileSync.Tests;
 // Windows itself starts the packaged one with this argument, when Explorer's menu opens and no drives are shown.
 if (args.Contains(ExplorerParts.Argument))
 {
-    ExplorerParts.AnswerForClosedApp([DriveHost.LockCommandId, DriveHost.ShareCommandId], DriveHost.ThumbnailsId);
+    ExplorerParts.AnswerForClosedApp(DriveHost.MenuId, DriveHost.ThumbnailsId);
     return 0;
 }
 

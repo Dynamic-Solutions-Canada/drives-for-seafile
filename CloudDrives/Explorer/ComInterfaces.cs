@@ -33,6 +33,24 @@ internal partial interface IExplorerCommand
     int EnumSubCommands(out nint commands);
 }
 
+/// <summary>Windows' interface for going through the commands under another one. See IEnumExplorerCommand in its documentation.</summary>
+[GeneratedComInterface]
+[Guid("a88826f8-186f-4987-aade-ea0cef8fbfe8")]
+internal unsafe partial interface IEnumExplorerCommand
+{
+    [PreserveSig]
+    int Next(uint count, nint* commands, uint* fetched);
+
+    [PreserveSig]
+    int Skip(uint count);
+
+    [PreserveSig]
+    int Reset();
+
+    [PreserveSig]
+    int Clone(out nint copy);
+}
+
 /// <summary>Windows' interface for telling an object which file it is about. See IInitializeWithItem in its documentation.</summary>
 [GeneratedComInterface]
 [Guid("7f73be3f-fb79-493c-a6c7-7ee14e245841")]
