@@ -20,6 +20,90 @@ internal sealed class KnownContents(SyncClient client, LibraryTree tree, SyncedT
 
     private const int ReadLength = 1024 * 1024;
 
+    /// <summary>
+    /// Compares files that may not be sent with what the server has in their places. An ordinary folder can have been a copy
+    /// of a read-only one before this app came.
+    /// </summary>
+    /// <param name="files">New files.</param>
+    /// <param name="local">The folder they are in.</param>
+    /// <param name="rootId">The library's top folder in the state the server is in.</param>
+    /// <param name="cancellation">Stops it.</param>
+    /// <returns>
+    /// Those that the server has, by path, and the stamps of those of which it has another version, by path. The rest is not
+    /// there, or could not be read now.
+    /// </returns>
+    public async Task<(Dictionary<string, SentFile> Same, Dictionary<string, string> Others)> CompareAsync(
+        IEnumerable<LocalNode> files,
+        ILocalFolder local,
+        string rootId,
+        CancellationToken cancellation)
+    {
+        Dictionary<string, SentFile> same = [];
+        Dictionary<string, string> others = [];
+
+        foreach (IGrouping<LocalNode, LocalNode> folder in files.GroupBy(file => file.Parent!))
+        {
+            if (PathOnServer(folder.Key) is not { } path || await tree.ListAsync(rootId, path, cancellation).ConfigureAwait(false) is not { } view)
+            {
+                continue;
+            }
+
+            foreach (LocalNode node in folder)
+            {
+                if (view.Items.GetValueOrDefault(node.Item.Name) is not { IsFolder: false } there)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    using LocalFile? file = local.Open(node.Path);
+
+                    if (file is null)
+                    {
+                        continue;
+                    }
+
+                    bool isSame = file.Size == there.Size && await IsSameAsync(file, there, cancellation).ConfigureAwait(false);
+
+                    if (!file.IsCopy && !local.IsStill(node.Path, file.Stamp))
+                    {
+                        continue;
+                    }
+
+                    if (isSame)
+                    {
+                        same.Add(node.Path, new SentFile(there.Id, file.Size, there.Modified, file.Stamp) { Key = node.Key });
+                    }
+                    else
+                    {
+                        others.Add(node.Path, file.Stamp);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // It cannot be read now, so nothing is known about it.
+                }
+            }
+        }
+
+        return (same, others);
+    }
+
+    private async Task<bool> IsSameAsync(LocalFile file, FolderEntry there, CancellationToken cancellation)
+    {
+        if (file.Size > NeverCut)
+        {
+            FileObject known = await client.GetFileAsync(there.Id, cancellation).ConfigureAwait(false);
+            long[] lengths = await client.GetBlockSizesAsync(there.Id, cancellation).ConfigureAwait(false);
+            return lengths.Length == known.BlockIds.Count && await ConsistsOfAsync(file.Contents, known.BlockIds, lengths, cancellation).ConfigureAwait(false);
+        }
+
+        byte[] contents = new byte[file.Size];
+        await file.Contents.ReadExactlyAsync(contents, cancellation).ConfigureAwait(false);
+        return new FileObject(contents.Length, contents.Length == 0 ? [] : [ObjectId.For(contents)]).Write().Id == there.Id;
+    }
+
     /// <summary>Compares a file here with the one the server has in its place.</summary>
     /// <param name="node">The file.</param>
     /// <param name="file">Its contents, from the start. They are at the start again afterwards.</param>

@@ -3,10 +3,14 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>SeafileSync.Tests</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- These tests run on Linux only, where files have the rights that some of them set. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="../Shared/*.cs" LinkBase="Shared" />
+    <Compile Include="../RealFolders/*.cs" LinkBase="RealFolders" />
     <ProjectReference Include="../../SeafileSync/SeafileSync.csproj" />
   </ItemGroup>
 </Project>

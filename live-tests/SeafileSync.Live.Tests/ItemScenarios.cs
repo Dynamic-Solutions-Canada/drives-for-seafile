@@ -14,6 +14,7 @@ internal sealed class ItemScenarios(TestServer server)
         ("the server's reason for refusing a link reaches the person", SaysWhyNot),
         ("the server makes pictures of pictures, and of nothing else", MakesPictures),
         ("the website opens signed in, on the page of the file", OpensPages),
+        ("folders on the server can be chosen from and made", ChoosesFolders),
     ];
 
     private async Task SharesFiles()
@@ -40,6 +41,21 @@ internal sealed class ItemScenarios(TestServer server)
 
         Harness.Check(await client.FindLinkAsync(library, "Docs/a & b.txt", isFolder: false) is null, "no link any more");
         Harness.Equal(HttpStatusCode.OK, (await stranger.GetAsync(new Uri(folder.Address))).StatusCode, "the folder's link after that");
+    }
+
+    private async Task ChoosesFolders()
+    {
+        (ItemClient client, string library, SeafileHttp http) = await StartAsync("Choosing");
+        using SeafileHttp connection = http;
+        await client.CreateFolderAsync(library, "Docs/Mine & yours +1");
+        await client.CreateFolderAsync(library, "Docs/Mine & yours +1/Grüße");
+        Harness.Same(["Docs"], await client.GetFoldersAsync(library, string.Empty), "the folders in the library");
+        Harness.Same(["Mine & yours +1"], await client.GetFoldersAsync(library, "Docs"), "the folders in a folder, without its files");
+        Harness.Same(["Grüße"], await client.GetFoldersAsync(library, "Docs/Mine & yours +1"), "the folders in a new one");
+        Harness.Check(await client.IsTakenAsync(library, "Docs", "mine & yours +1"), "the new folder's name to be taken");
+        Harness.Check(!await client.IsTakenAsync(library, "Docs", "Other"), "another name to be free");
+        SeafileException e = await Harness.FailsAsync<SeafileException>(() => client.GetFoldersAsync(library, "None"), "a folder that is not there");
+        Harness.Equal(SeafileError.NotFound, e.Error, "reason");
     }
 
     private async Task ProtectsLinks()

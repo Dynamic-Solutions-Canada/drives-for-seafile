@@ -94,6 +94,10 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
         return new UploadedFiles(batch.Sent, hasMore, batch.NoSpace, batch.Gone);
     }
 
+    /// <inheritdoc cref="KnownContents.CompareAsync"/>
+    public Task<(Dictionary<string, SentFile> Same, Dictionary<string, string> Others)> CompareAsync(IEnumerable<LocalNode> files, string rootId, CancellationToken cancellation) =>
+        known.CompareAsync(files, local, rootId, cancellation);
+
     /// <summary>Notes everything that is done, and waits until at most so many are still being sent.</summary>
     private static async Task NoteDownToAsync(List<Task<Outcome>> running, int most, Batch batch)
     {

@@ -16,7 +16,7 @@ internal static class PlaceTests
     /// <summary>Renames something, and at each point of the round that saves this, puts something else in its place.</summary>
     private static async Task KeepsWhatTookThePlace()
     {
-        (string What, string Renamed, Action<PretendFolder> Take, string[] Expected)[] cases =
+        (string What, string Renamed, Action<ITestFolder> Take, string[] Expected)[] cases =
         [
             ("a file, by another file", "a.txt", folder =>
             {
@@ -46,7 +46,7 @@ internal static class PlaceTests
             ("write to the state file", (pc, action) => pc.BeforeWrite = action),
         ];
 
-        foreach ((string what, string renamed, Action<PretendFolder> take, string[] expected) in cases)
+        foreach ((string what, string renamed, Action<ITestFolder> take, string[] expected) in cases)
         {
             foreach ((string when, Action<Computer, Action?> arrange) in moments)
             {
@@ -94,7 +94,7 @@ internal static class PlaceTests
     /// <param name="take">Puts something else in its place.</param>
     /// <param name="expected">What both sides have in the end.</param>
     /// <param name="arrange">Has an action run at each point of one kind.</param>
-    private static async Task TakeAtEachAsync(string what, string renamed, bool isOpened, Action<PretendFolder> take, string[] expected, Action<Computer, Action?> arrange)
+    private static async Task TakeAtEachAsync(string what, string renamed, bool isOpened, Action<ITestFolder> take, string[] expected, Action<Computer, Action?> arrange)
     {
         int points = int.MaxValue;
 
@@ -140,7 +140,8 @@ internal static class PlaceTests
             }
         }
 
-        Harness.Check(points > 0, $"to have tried it at some point: {what}");
+        // What only got another name changes nothing in an ordinary folder once the server has it.
+        Harness.Check(points > 0 || Computer.HasOrdinaryFolder, $"to have tried it at some point: {what}");
     }
 
     /// <summary>

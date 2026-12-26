@@ -12,6 +12,7 @@ return await Harness.RunAsync(
     .. PieceTests.All,
     .. StateTests.All,
     .. SyncTests.All,
+    .. RandomTests.All,
     .. TroubleTests.All,
     .. PlaceTests.All,
     .. StopTests.All,
@@ -20,4 +21,6 @@ return await Harness.RunAsync(
     .. PauseTests.All,
     .. MovedTests.All,
     .. ItemTests.All,
+    .. ChoiceTests.All,
+    .. OrdinaryFolders.All,
 ]);

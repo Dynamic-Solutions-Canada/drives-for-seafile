@@ -19,6 +19,8 @@ These use the header `Authorization: Token <token>`, except the first two.
 | `GET api2/repo-tokens/?repos=<id>` | A token for one library's sync requests |
 | `POST api2/repos/` with `name` | Making a new library. The answer has its ID as `repo_id` |
 | `POST api2/logout-device/` | Signing out, which also ends the library tokens |
+| `GET api2/repos/<id>/dir/?p=/<path>&t=d` | The folders in a folder, for choosing one to sync with. Each has a `type` and a `name`. Without `&t=d` files are listed too |
+| `POST api2/repos/<id>/dir/?p=/<path>` with `operation=mkdir` | Making a folder. When the name is taken the server makes one with another name and does not say so, so look first |
 | `GET api/v2.1/share-links/?repo_id=<id>&path=/<path>` | The links to share that this account made for an item, with their password and end |
 | `POST api/v2.1/share-links/` with `repo_id`, `path`, and `password` and `expire_days` if wanted | Making one |
 | `DELETE api/v2.1/share-links/<token>/` | Ending one. Doing it twice does no harm |

@@ -34,7 +34,8 @@ public enum LockOffer
 /// <param name="synced">What both sides last agreed on, which has the names the server knows files by.</param>
 /// <param name="local">The library's folder.</param>
 /// <param name="clock">Tells the time.</param>
-public sealed class DocumentLocks(SyncClient client, SyncedTree synced, IDocumentFolder local, TimeProvider? clock = null) : IDisposable
+/// <param name="cloudPath">The folder in the library that all paths here are relative to. Empty for the library itself.</param>
+public sealed class DocumentLocks(SyncClient client, SyncedTree synced, IDocumentFolder local, TimeProvider? clock = null, string cloudPath = "") : IDisposable
 {
     /// <summary>
     /// How long a new owner file is a sign of an open document by itself. After that, the file has to be in use as well:
@@ -125,7 +126,7 @@ public sealed class DocumentLocks(SyncClient client, SyncedTree synced, IDocumen
 
         try
         {
-            await (isLock ? client.LockAsync(path, cancellation) : client.UnlockAsync(path, cancellation)).ConfigureAwait(false);
+            await (isLock ? client.LockAsync(InLibrary(path), cancellation) : client.UnlockAsync(InLibrary(path), cancellation)).ConfigureAwait(false);
 
             if (synced.FindAt(path) is { } item)
             {
@@ -253,7 +254,7 @@ public sealed class DocumentLocks(SyncClient client, SyncedTree synced, IDocumen
 
             try
             {
-                await client.LockAsync(document.Path, cancellation).ConfigureAwait(false);
+                await client.LockAsync(InLibrary(document.Path), cancellation).ConfigureAwait(false);
                 held[item.Key] = _clock.GetUtcNow();
             }
             catch (SeafileException e) when (IsPassing(e))
@@ -309,7 +310,7 @@ public sealed class DocumentLocks(SyncClient client, SyncedTree synced, IDocumen
 
             try
             {
-                await client.UnlockAsync(path, cancellation).ConfigureAwait(false);
+                await client.UnlockAsync(InLibrary(path), cancellation).ConfigureAwait(false);
                 Forget(held, key);
             }
             catch (SeafileException e) when (IsPassing(e))
@@ -331,6 +332,8 @@ public sealed class DocumentLocks(SyncClient client, SyncedTree synced, IDocumen
         held.Remove(key);
         synced.Unmark(key, ItemMark.LockedHere);
     }
+
+    private string InLibrary(string path) => LibraryTree.Join(cloudPath, path);
 
     private static bool IsPassing(SeafileException e) => e.IsTemporary || e.Error == SeafileError.SignInRejected;
 

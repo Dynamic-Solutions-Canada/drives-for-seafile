@@ -1,8 +1,8 @@
 namespace SeafileSync.Sync;
 
 /// <summary>
-/// Decides when deletions made on this computer may go on to the server, so that a mistake here does not empty a
-/// library for everyone.
+/// Decides when deletions made on one side may go on to the other, so that a mistake does not empty a library for
+/// everyone.
 /// </summary>
 /// <param name="clock">Tells the time.</param>
 internal sealed class DeletionGuard(TimeProvider clock)
@@ -75,6 +75,18 @@ internal sealed class DeletionGuard(TimeProvider clock)
             }
 
             _last = clock.GetTimestamp();
+        }
+    }
+
+    /// <summary>What someone has to agree to.</summary>
+    public IReadOnlyList<long> Held
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _held];
+            }
         }
     }
 

@@ -77,6 +77,14 @@ internal sealed class PretendServer : HttpMessageHandler
 
     public bool IsOffline { get; set; }
 
+    /// <summary>Whether parts of files arrive with other contents than they have.</summary>
+    public bool DamagesBlocks { get; set; }
+
+    /// <summary>How many parts of files were asked for and given.</summary>
+    public int BlocksGiven => _blocksGiven;
+
+    private int _blocksGiven;
+
     /// <summary>Runs before each request is looked at.</summary>
     public Action? BeforeRequest { get; set; }
 
@@ -85,6 +93,11 @@ internal sealed class PretendServer : HttpMessageHandler
     /// is answered before the next is made, so that a test can count them.
     /// </summary>
     public bool TakesTime { get; set; }
+
+    /// <summary>
+    /// Whether requests that arrive side by side are answered one after another, for tests that do something in between.
+    /// </summary>
+    public bool IsOrderly { get; init; }
 
     /// <summary>The most requests that waited for an answer at one time, while <see cref="TakesTime"/> is on.</summary>
     public int MostAtOnce { get; private set; }
@@ -98,16 +111,26 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <summary>Accepts the next save but loses the connection before saying so.</summary>
     public bool LoseNextAnswer { get; set; }
 
+    /// <summary>
+    /// The folder in the library that a test is about. Everything a test sees or changes here is in it, and has a path
+    /// relative to it. Empty for the whole library.
+    /// </summary>
+    public string Place { get; init; } = string.Empty;
+
     /// <summary>Every file by path, and every folder with null.</summary>
-    public SortedDictionary<string, string?> Contents
-    {
-        get
-        {
-            SortedDictionary<string, string?> all = new(StringComparer.Ordinal);
-            Collect(RootOf(_head), string.Empty, all);
-            return all;
-        }
-    }
+    public SortedDictionary<string, string?> Contents => Place.Length == 0
+        ? AllContents
+        : new(AllContents.Where(item => IsInPlace(item.Key)).ToDictionary(item => item.Key[(Place.Length + 1)..], item => item.Value), StringComparer.Ordinal);
+
+    /// <summary>The same for what is outside <see cref="Place"/>.</summary>
+    public IReadOnlyList<string> ShownOutside => [.. AllContents.Where(item => !IsInPlace(item.Key)).Select(item => $"{item.Key} = {item.Value ?? "folder"}")];
+
+    private SortedDictionary<string, string?> AllContents => ContentsOf(_head);
+
+    /// <summary>The path in the library of something in <see cref="Place"/>.</summary>
+    public string InLibrary(string path) => Place.Length == 0 ? path : $"{Place}/{path}";
+
+    private bool IsInPlace(string path) => path.StartsWith(Place + "/", StringComparison.Ordinal);
 
     /// <summary>
     /// How many bytes the account has left. A real server refuses files that are too big, and once nothing is left every
@@ -116,7 +139,9 @@ internal sealed class PretendServer : HttpMessageHandler
     public long SpaceLeft { get; set; } = long.MaxValue;
 
     /// <summary>When each file was last changed, by path.</summary>
-    public IReadOnlyDictionary<string, long> FileDates => FolderDates().Where(item => Contents[item.Key] is not null).ToDictionary(item => item.Key, item => item.Value.Modified);
+    public IReadOnlyDictionary<string, long> FileDates => Contents
+        .Where(item => item.Value is not null)
+        .ToDictionary(item => item.Key, item => FolderDates()[InLibrary(item.Key)].Modified);
 
     /// <summary>Everything there is, in the form <see cref="PretendFolder.Shown"/> has.</summary>
     public IReadOnlyList<string> Shown => [.. Contents.Select(item => $"{item.Key} = {item.Value ?? "folder"}")];
@@ -131,6 +156,28 @@ internal sealed class PretendServer : HttpMessageHandler
     {
         SortedDictionary<string, string?> all = Contents;
         change(all);
+
+        if (Place.Length > 0)
+        {
+            all = new(
+                AllContents.Where(item => !IsInPlace(item.Key)).Concat(all.Select(item => KeyValuePair.Create(InLibrary(item.Key), item.Value))).ToDictionary(),
+                StringComparer.Ordinal);
+            all.TryAdd(Place, null);
+        }
+
+        EditLibrary(all);
+    }
+
+    /// <summary>Changes something outside <see cref="Place"/> the way someone else would.</summary>
+    public void EditOutside(Action<SortedDictionary<string, string?>> change)
+    {
+        SortedDictionary<string, string?> all = AllContents;
+        change(all);
+        EditLibrary(all);
+    }
+
+    private void EditLibrary(SortedDictionary<string, string?> all)
+    {
         AddFoldersAround(all);
         _alike.UnionWith(all.Keys.GroupBy(path => path.ToUpperInvariant()).Where(group => group.Count() > 1).Select(group => group.Key[(group.Key.LastIndexOf('/') + 1)..]));
         Commit(all, FolderDates(), second: null);
@@ -140,10 +187,10 @@ internal sealed class PretendServer : HttpMessageHandler
     public void SetDate(string path, long modified)
     {
         Dictionary<string, (string Id, long Modified)> dates = FolderDates();
-        dates[path] = (dates[path].Id, modified);
+        dates[InLibrary(path)] = (dates[InLibrary(path)].Id, modified);
 
         // The folders around it change with it.
-        Commit(Contents, dates, second: null);
+        Commit(AllContents, dates, second: null);
     }
 
     /// <summary>Deletes a folder with everything in it.</summary>
@@ -152,19 +199,20 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <returns>Brings it back exactly as it was, dates included, as the website does.</returns>
     public Action TakeAway(string folder, string? backAs = null)
     {
-        (string Path, string? Contents, (string Id, long Modified) Date)[] taken = [.. Contents
+        (folder, backAs) = (InLibrary(folder), InLibrary(backAs ?? folder));
+        (string Path, string? Contents, (string Id, long Modified) Date)[] taken = [.. AllContents
             .Where(item => item.Key == folder || item.Key.StartsWith(folder + "/", StringComparison.Ordinal))
             .Select(item => (item.Key, item.Value, FolderDates()[item.Key]))];
-        Edit(all => Array.ForEach(taken, item => all.Remove(item.Path)));
+        EditOutside(all => Array.ForEach(taken, item => all.Remove(item.Path)));
 
         return () =>
         {
-            SortedDictionary<string, string?> all = Contents;
+            SortedDictionary<string, string?> all = AllContents;
             Dictionary<string, (string Id, long Modified)> dates = FolderDates();
 
             foreach ((string path, string? contents, (string Id, long Modified) date) in taken)
             {
-                string back = (backAs ?? folder) + path[folder.Length..];
+                string back = backAs + path[folder.Length..];
                 (all[back], dates[back]) = (contents, date);
             }
 
@@ -243,7 +291,7 @@ internal sealed class PretendServer : HttpMessageHandler
     /// </summary>
     private void Merge(string saved)
     {
-        SortedDictionary<string, string?> theirs = Contents;
+        SortedDictionary<string, string?> theirs = AllContents;
         SortedDictionary<string, string?> before = ContentsOf(_commits[saved]["parent_id"]!.GetValue<string>());
         SortedDictionary<string, string?> ours = ContentsOf(saved);
         SortedDictionary<string, string?> merged = new(StringComparer.Ordinal);
@@ -355,6 +403,20 @@ internal sealed class PretendServer : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        if (IsOrderly)
+        {
+            await _oneAtATime.WaitAsync(cancellationToken);
+
+            try
+            {
+                return await AnswerAsync(request, cancellationToken);
+            }
+            finally
+            {
+                _oneAtATime.Release();
+            }
+        }
+
         if (!TakesTime)
         {
             return await AnswerAsync(request, cancellationToken);
@@ -415,6 +477,7 @@ internal sealed class PretendServer : HttpMessageHandler
             _ when path.StartsWith("block-map/", StringComparison.Ordinal) && TellsCuts =>
                 Answer(JsonSerializer.Serialize(FileObject.Parse(_records[path["block-map/".Length..]]).BlockIds.Select(id => _blocks[id].Length))),
             _ when path.StartsWith("block/", StringComparison.Ordinal) && isPut => SaveBlock(path["block/".Length..], body),
+            _ when path.StartsWith("block/", StringComparison.Ordinal) => GiveBlock(path["block/".Length..]),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
@@ -422,7 +485,10 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <summary>What the real server does: see docs/protocol.md.</summary>
     private HttpResponseMessage SetLock(string path, bool isLock)
     {
-        if (Locked.Contains(path) || !Contents.ContainsKey(path))
+        bool isThere = AllContents.ContainsKey(path);
+        path = Place.Length > 0 && IsInPlace(path) ? path[(Place.Length + 1)..] : path;
+
+        if (Locked.Contains(path) || !isThere)
         {
             string reason = Locked.Contains(path) ? "locked by others" : "permission denied";
             return new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(reason + "\n") };
@@ -431,6 +497,17 @@ internal sealed class PretendServer : HttpMessageHandler
         LockRequests.Add($"{(isLock ? "lock" : "unlock")} {path}");
         _ = isLock ? LockedByMe.Add(path) : LockedByMe.Remove(path);
         return Answer(string.Empty);
+    }
+
+    private HttpResponseMessage GiveBlock(string id)
+    {
+        if (!_blocks.TryGetValue(id, out byte[]? block))
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        Interlocked.Increment(ref _blocksGiven);
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(DamagesBlocks ? [.. block.Select(b => (byte)~b)] : block) };
     }
 
     private HttpResponseMessage SetHead(string id)
@@ -481,15 +558,15 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <summary>What the server says to a new state that changes something it may not. Null when it is fine.</summary>
     private string? FindRefusal(string rootId)
     {
-        SortedDictionary<string, string?> before = Contents;
+        SortedDictionary<string, string?> before = AllContents;
 
         // Only what somebody changed in place is refused. Moving something along with the folder around it is fine, and
         // the real server then moves the lock or the right along.
         SortedDictionary<string, string?> after = new(StringComparer.Ordinal);
         Collect(rootId, string.Empty, after);
 
-        bool IsReadOnly(string path) => ReadOnly.Any(folder => path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal));
-        string? locked = Locked.FirstOrDefault(path => after.ContainsKey(path) && before.ContainsKey(path) && after[path] != before[path]);
+        bool IsReadOnly(string path) => ReadOnly.Select(InLibrary).Any(folder => path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal));
+        string? locked = Locked.Select(InLibrary).FirstOrDefault(path => after.ContainsKey(path) && before.ContainsKey(path) && after[path] != before[path]);
         bool IsMovedAlong(string path) => path.LastIndexOf('/') is > 0 and int slash && !after.ContainsKey(path[..slash]);
         string? changed = before.Keys.Union(after.Keys).Where(path => IsReadOnly(path) && !IsMovedAlong(path)).FirstOrDefault(path =>
             !before.TryGetValue(path, out string? old) || !after.TryGetValue(path, out string? now) || old != now);

@@ -3,8 +3,8 @@ using SeafileSync.Http;
 namespace SeafileSync.Web;
 
 /// <summary>
-/// What the server's web interface offers for a single file or folder: links to share it, pictures of it, and its pages
-/// on the website. Paths have forward slashes and none at either end. The empty path is the whole library.
+/// What the server's web interface offers for a single file or folder: links to share it, pictures of it, its pages on the
+/// website, and the folders in it, for choosing one. Paths have forward slashes and none at either end. The empty path is the whole library.
 /// </summary>
 /// <param name="http">The connection to the server.</param>
 /// <param name="signInToken">The account's token.</param>
@@ -62,6 +62,48 @@ public sealed class ItemClient(SeafileHttp http, string signInToken)
     public Task EndLinkAsync(ShareLink link, CancellationToken cancellation = default) =>
         _web.SendAsync(HttpMethod.Delete, $"{Links}{Uri.EscapeDataString(link.Token)}/", cancellation);
 
+    /// <summary>Lists the folders that are directly in a folder.</summary>
+    /// <param name="libraryId">The library.</param>
+    /// <param name="path">The folder.</param>
+    /// <param name="cancellation">Stops the request.</param>
+    /// <returns>Their names, in the order people expect.</returns>
+    /// <exception cref="SeafileException">The folder is not there, or the server could not be reached.</exception>
+    public async Task<IReadOnlyList<string>> GetFoldersAsync(string libraryId, string path, CancellationToken cancellation = default)
+    {
+        ItemAnswer[] answers = await _web.GetAsync($"{FolderAddress(libraryId, path)}&t=d", WebJson.Default.ItemAnswerArray, cancellation).ConfigureAwait(false);
+        return [.. answers
+            .Where(answer => answer.Type == "dir" && !string.IsNullOrEmpty(answer.Name))
+            .Select(answer => answer.Name!)
+            .Order(StringComparer.CurrentCultureIgnoreCase)];
+    }
+
+    /// <summary>
+    /// Whether a folder has something with a name already. Names that differ only in capitals count as the same, because Windows
+    /// cannot hold both.
+    /// </summary>
+    /// <param name="libraryId">The library.</param>
+    /// <param name="path">The folder.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="cancellation">Stops the request.</param>
+    /// <exception cref="SeafileException">The folder is not there, or the server could not be reached.</exception>
+    public async Task<bool> IsTakenAsync(string libraryId, string path, string name, CancellationToken cancellation = default)
+    {
+        ItemAnswer[] answers = await _web.GetAsync(FolderAddress(libraryId, path), WebJson.Default.ItemAnswerArray, cancellation).ConfigureAwait(false);
+        return answers.Any(answer => string.Equals(answer.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Makes a folder. Its name must not be taken, see <see cref="IsTakenAsync"/>: the server would not refuse, but choose another
+    /// name without saying so.
+    /// </summary>
+    /// <param name="libraryId">The library.</param>
+    /// <param name="path">The folder to make. The one around it has to be there.</param>
+    /// <param name="cancellation">Stops the request.</param>
+    /// <exception cref="SeafileException">The server refused, or could not be reached.</exception>
+    public async Task CreateFolderAsync(string libraryId, string path, CancellationToken cancellation = default) => await _web
+        .SendAsync(HttpMethod.Post, FolderAddress(libraryId, path), [KeyValuePair.Create("operation", "mkdir")], WebJson.Default.String, cancellation)
+        .ConfigureAwait(false);
+
     /// <summary>Gets a small picture of a file, which the server makes.</summary>
     /// <param name="libraryId">The library.</param>
     /// <param name="path">The file.</param>
@@ -108,6 +150,9 @@ public sealed class ItemClient(SeafileHttp http, string signInToken)
             ? new Uri(http.Server, $"client-login/?token={Uri.EscapeDataString(token)}&next={Uri.EscapeDataString(page)}")
             : new Uri(http.Server, page.TrimStart('/'));
     }
+
+    private static string FolderAddress(string libraryId, string path) =>
+        $"api2/repos/{Uri.EscapeDataString(libraryId)}/dir/?p={Uri.EscapeDataString(path.Length == 0 ? "/" : $"/{path}")}";
 
     /// <summary>A path as the web interface writes it. A folder has to end in a slash, or the server looks for a file.</summary>
     private static string InWeb(string path, bool isFolder) => path.Length == 0 ? "/" : isFolder ? $"/{path}/" : $"/{path}";

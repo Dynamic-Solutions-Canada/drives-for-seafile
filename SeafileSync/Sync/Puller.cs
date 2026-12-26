@@ -11,7 +11,14 @@ namespace SeafileSync.Sync;
 /// way of is not among them, because it never will be made.
 /// </param>
 /// <param name="MovedFolders">Whether folders have other paths than before.</param>
-internal sealed record PullResult(int Made, int Waiting, bool MovedFolders);
+internal sealed record PullResult(int Made, int Waiting, bool MovedFolders)
+{
+    /// <summary>How many files are still to be downloaded before they can be put in place.</summary>
+    public int Coming { get; init; }
+
+    /// <summary>How many files are to be deleted here, when that is so many that someone has to agree first.</summary>
+    public int HeldRemovals { get; init; }
+}
 
 /// <summary>
 /// Makes the changes here that were made on the server. Anything that was also changed here is left for
@@ -22,7 +29,16 @@ internal sealed record PullResult(int Made, int Waiting, bool MovedFolders);
 /// <param name="local">The folder on this computer.</param>
 /// <param name="scan">What changed here.</param>
 /// <param name="nameCopy">Makes up a name for a second copy, given the first one's and whether a name is taken.</param>
-internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder local, LocalScan scan, Func<string, Func<string, bool>, string> nameCopy)
+/// <param name="contents">Brings contents here, for an ordinary folder. Null in a drive, which shows files without them.</param>
+/// <param name="removals">Decides which deletions have to be agreed to first. Null when none has.</param>
+internal sealed class Puller(
+    LibraryTree tree,
+    SyncedTree synced,
+    ILocalFolder local,
+    LocalScan scan,
+    Func<string, Func<string, bool>, string> nameCopy,
+    IArrivingContents? contents = null,
+    DeletionGuard? removals = null)
 {
     private static readonly Dictionary<string, SyncedItem> NothingKnown = [];
 
@@ -31,8 +47,11 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
         Done,
         Waiting,
 
-        /// <summary>A link has the place, and links are never touched.</summary>
+        /// <summary>A link or something that is not synced has the place, and those are never touched.</summary>
         LeftOut,
+
+        /// <summary>Its contents are not here yet.</summary>
+        Coming,
     }
 
     /// <summary>The folders that were compared, with the stored folder each will match once everything is made.</summary>
@@ -43,13 +62,29 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
 
     private readonly HashSet<string> _touched = [];
 
+    /// <summary>New folders whose place a link has. What is in them on the server stays there.</summary>
+    private readonly HashSet<long> _leftOutFolders = [];
+
+    /// <summary>What the server has in another place now, by key.</summary>
+    private HashSet<long> _onTheirWay = [];
+
     private bool _movedFolders;
+    private int _coming;
+    private int _heldRemovals;
+
+    /// <summary>How many files were deleted here without anyone having been asked.</summary>
+    private int _removedFiles;
+
+    /// <summary>Whether someone agreed to the deletion that is being made.</summary>
+    private bool _isAgreed;
 
     /// <summary>Brings the folder up to a state of the library.</summary>
     /// <param name="rootId">The library's top folder in that state.</param>
     /// <param name="cancellation">Stops it. What was made stays, and the next time makes the rest.</param>
     public async Task<PullResult> RunAsync(string rootId, CancellationToken cancellation)
     {
+        contents?.BeginLook();
+
         if (synced.RootId is null || !local.IsListed(string.Empty))
         {
             // Nothing is shown yet, so there is nothing to change.
@@ -63,7 +98,9 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
             return new PullResult(0, 0, false);
         }
 
-        IReadOnlyList<RemoteChange> changes = await CompareAsync(rootId, cancellation).ConfigureAwait(false);
+        IReadOnlyList<RemoteChange> changes = HoldRemovals(await CompareAsync(rootId, cancellation).ConfigureAwait(false));
+
+        _onTheirWay = [.. changes.OfType<ItemMoved>().Select(move => move.Item.Key)];
 
         // From the first change to the last, the folders match no state of the library at all.
         synced.InTransaction(() =>
@@ -77,8 +114,41 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
         (int made, int waiting) = Apply(changes, cancellation);
         Complete();
         local.Finish(_touched);
-        return new PullResult(made, waiting, _movedFolders);
+        removals?.Pass(_removedFiles);
+        return new PullResult(made, waiting, _movedFolders) { Coming = _coming, HeldRemovals = _heldRemovals };
     }
+
+    /// <summary>
+    /// Leaves out what is to be deleted here when it is so much that someone has to agree first, or when nothing would be
+    /// left. The rest is made all the same.
+    /// </summary>
+    private IReadOnlyList<RemoteChange> HoldRemovals(IReadOnlyList<RemoteChange> changes)
+    {
+        if (removals is null)
+        {
+            return changes;
+        }
+
+        HashSet<long> moved = [.. changes.OfType<ItemMoved>().Select(move => move.Item.Key)];
+        ItemRemoved[] asked = [.. changes.OfType<ItemRemoved>().Where(change => !removals.IsAllowed(change.Item.Key))];
+        int files = asked.Sum(change => CountFiles(change.Item, moved));
+        bool isEmptying = files > 0 && files == synced.CountFiles() && !changes.Any(change => change is ItemAdded { Item.IsFolder: false });
+
+        if (files <= removals.Allowance && !isEmptying)
+        {
+            removals.Hold([]);
+            return changes;
+        }
+
+        _heldRemovals = files;
+        _different.UnionWith(asked.Select(change => change.Item.Parent));
+        removals.Hold(asked.Select(change => change.Item.Key));
+        return [.. changes.Except(asked, ReferenceEqualityComparer.Instance).Cast<RemoteChange>()];
+    }
+
+    /// <summary>Counts the files in something that is to be deleted, without those that only move out of it.</summary>
+    private int CountFiles(SyncedItem item, HashSet<long> moved) =>
+        moved.Contains(item.Key) ? 0 : item.IsFolder ? synced.ChildrenOf(item.Key).Sum(child => CountFiles(child, moved)) : 1;
 
     /// <summary>
     /// Works out what changed. Folders whose ID is the same are skipped without being fetched, so the work depends on
@@ -100,16 +170,19 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
                 _compared.Add(key, id);
                 FolderView now = await tree.ViewAsync(id, string.Empty, cancellation).ConfigureAwait(false);
 
-                foreach (RemoteChange change in RemoteChange.Between(key, synced.ChildrenOf(key), now))
+                foreach (RemoteChange change in RemoteChange.PairCapitals([.. RemoteChange.Between(key, synced.ChildrenOf(key), now)], IsShown))
                 {
                     changes.Add(change);
-
-                    if (change is ItemChanged { Item: { IsFolder: true } folder } changed
-                        && folder.Entry.Id != changed.After.Id
-                        && scan.PathOf(folder.Key) is { } path
-                        && local.IsListed(path))
+                    (SyncedItem Folder, FolderEntry After)? kept = change switch
                     {
-                        next.Add((folder.Key, changed.After.Id));
+                        ItemChanged { Item.IsFolder: true } changed => (changed.Item, changed.After),
+                        ItemMoved moved => (moved.Item, moved.After),
+                        _ => null,
+                    };
+
+                    if (kept is var (folder, after) && folder.Entry.Id != after.Id && IsShown(folder))
+                    {
+                        next.Add((folder.Key, after.Id));
                     }
                 }
             }
@@ -117,8 +190,13 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
             level = next;
         }
 
-        return RemoteChange.PairMoves(changes);
+        return contents is null
+            ? RemoteChange.PairMoves(changes)
+            : await new ExpandedChanges(tree, synced).FindAsync(changes, _compared, cancellation).ConfigureAwait(false);
     }
+
+    /// <summary>Whether a folder is here with what is in it, so that this can be compared.</summary>
+    private bool IsShown(SyncedItem folder) => scan.PathOf(folder.Key) is { } path && local.IsListed(path);
 
     /// <summary>
     /// Makes the changes in an order in which each is possible: nothing goes where something else still is, and no
@@ -148,6 +226,7 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
                 Outcome outcome = Make(change);
                 made += outcome == Outcome.Done ? 1 : 0;
                 waiting += outcome == Outcome.Waiting ? 1 : 0;
+                _coming += outcome == Outcome.Coming ? 1 : 0;
 
                 if (outcome != Outcome.Done)
                 {
@@ -172,6 +251,7 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
 
         try
         {
+            _isAgreed = change is ItemRemoved { Item.Key: { } key } && removals?.IsAllowed(key) == true;
             outcome = change switch
             {
                 ItemAdded added => Add(added),
@@ -197,21 +277,52 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
 
     private Outcome Add(ItemAdded added)
     {
-        SyncedItem item = new(SyncedTree.NewKey(), added.Folder, added.Item);
+        SyncedItem item = new(added.Key, added.Folder, added.Item);
+        Outcome outcome = _leftOutFolders.Contains(added.Folder) ? Outcome.LeftOut : Add(item);
 
-        if (scan.PathOf(added.Folder) is not { } folder)
+        if (outcome == Outcome.LeftOut && item.IsFolder)
+        {
+            _leftOutFolders.Add(item.Key);
+        }
+
+        return outcome;
+    }
+
+    private Outcome Add(SyncedItem item)
+    {
+        if (scan.PathOf(item.Parent) is not { } folder)
         {
             return Outcome.Waiting;
         }
 
-        if (!local.Add(folder, item))
+        string path = LibraryTree.Join(folder, item.Name);
+
+        if (contents is not null && !item.IsFolder)
         {
-            // Most often this computer has something new with the same name. Pusher finds out whether it is the same.
-            return OutcomeWhenTaken(LibraryTree.Join(folder, item.Name));
+            // Most often this computer has something new with the same name. Pusher finds out whether it is the same, and
+            // until then it would be a waste to download it.
+            if (scan.HasOwnAt(path) || scan.IsLeftOut(path))
+            {
+                return OutcomeWhenTaken(path);
+            }
+
+            if (!contents.IsHere(path, item.Entry))
+            {
+                return Outcome.Coming;
+            }
         }
 
-        synced.Save(item);
-        return Outcome.Done;
+        if (!local.Add(folder, item) && !(item.IsFolder && StepsAside(path) && local.Add(folder, item)))
+        {
+            return OutcomeWhenTaken(path);
+        }
+
+        // What is in a folder that was followed is made on its own, and only after that does the folder match.
+        synced.Save(WithoutId(item, _compared.ContainsKey(item.Key) || contents is not null));
+
+        // One that was to be moved and is made anew instead was not followed. An ordinary folder has to have everything that
+        // is in it, so the next round does that.
+        return item.IsFolder && contents is not null && !_compared.ContainsKey(item.Key) ? Outcome.Waiting : Outcome.Done;
     }
 
     private Outcome Change(ItemChanged changed)
@@ -226,13 +337,23 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
 
         Claim(before.Key);
 
-        if (scan.PathOf(before.Key) is not { } path || (scan.Find(before.Key)?.IsChanged ?? false) || !local.Change(path, before, after))
+        if (scan.PathOf(before.Key) is not { } path || (scan.Find(before.Key)?.IsChanged ?? false))
+        {
+            return Outcome.Waiting;
+        }
+
+        if (contents is not null && !after.IsFolder && after.Entry.Id != before.Entry.Id && !contents.IsHere(path, after.Entry))
+        {
+            return Outcome.Coming;
+        }
+
+        if (!local.Change(path, before, after))
         {
             return Outcome.Waiting;
         }
 
         // What is in a folder is compared on its own, and only once that is made does the folder match.
-        synced.Save(_compared.ContainsKey(before.Key) ? after with { Entry = after.Entry with { Id = SyncedTree.Incomplete } } : after);
+        synced.Save(WithoutId(after, _compared.ContainsKey(before.Key)));
         return Outcome.Done;
     }
 
@@ -245,9 +366,13 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
             return scan.PathOf(moved.ToFolder) is { } folder ? OutcomeWhenTaken(LibraryTree.Join(folder, after.Name)) : Outcome.Waiting;
         }
 
-        synced.Save(after);
+        synced.Save(WithoutId(after, _compared.ContainsKey(after.Key)));
         return Outcome.Done;
     }
+
+    /// <summary>A folder's record, saying that it does not match the server when what is in it is still to be compared.</summary>
+    private static SyncedItem WithoutId(SyncedItem item, bool isIncomplete) =>
+        item.IsFolder && isIncomplete ? item with { Entry = item.Entry with { Id = SyncedTree.Incomplete } } : item;
 
     /// <summary>
     /// Moves an item to where it belongs from now on. Something that was added or moved into that place here steps aside,
@@ -292,6 +417,12 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
             node.Item = node.Item with { Key = key };
         }
     }
+
+    /// <summary>
+    /// Gives another name to something that was moved here into the place of a new folder, while on the server it went
+    /// elsewhere. It may have gone into that very folder, and then the two would wait for each other for ever.
+    /// </summary>
+    private bool StepsAside(string path) => scan.FindAt(path)?.Key is { } key && _onTheirWay.Contains(key) && MakeRoom(path);
 
     /// <summary>Gives another name to something that the server does not know in this place.</summary>
     private bool MakeRoom(string path)
@@ -349,7 +480,8 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
         return null;
     }
 
-    private Outcome OutcomeWhenTaken(string path) => scan.FindAt(path)?.Item.Kind == LocalKind.Link ? Outcome.LeftOut : Outcome.Waiting;
+    private Outcome OutcomeWhenTaken(string path) =>
+        scan.IsLeftOut(path) || scan.FindAt(path)?.Item.Kind == LocalKind.Link ? Outcome.LeftOut : Outcome.Waiting;
 
     /// <summary>
     /// Takes away something that is gone from the server. What was changed, added or put somewhere else here in the
@@ -402,6 +534,7 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
             return Outcome.Waiting;
         }
 
+        _removedFiles += item.IsFolder || _isAgreed ? 0 : 1;
         synced.Remove(item.Key);
         return Outcome.Done;
     }
@@ -440,6 +573,9 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
         /// <summary>Places that something is still to leave.</summary>
         private readonly HashSet<(long Folder, string Name)> _occupied = [];
 
+        /// <summary>New folders that are still to be made. Nothing can be put into them before.</summary>
+        private readonly HashSet<long> _comingFolders = [];
+
         /// <summary>For each folder, how many items are still to move out from somewhere below it.</summary>
         private readonly Dictionary<long, int> _leaving = [];
 
@@ -455,9 +591,9 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
 
         public bool Block(RemoteChange change) => change switch
         {
-            ItemAdded added => _occupied.Contains(Place(added.Folder, added.Item.Name)),
+            ItemAdded added => _comingFolders.Contains(added.Folder) || _occupied.Contains(Place(added.Folder, added.Item.Name)),
             ItemRemoved removed => _leaving.GetValueOrDefault(removed.Item.Key) > 0,
-            ItemMoved moved => IsInTheWay(moved) || Around(moved.ToFolder).Contains(moved.Item.Key),
+            ItemMoved moved => _comingFolders.Contains(moved.ToFolder) || IsInTheWay(moved) || Around(moved.ToFolder).Contains(moved.Item.Key),
             _ => false,
         };
 
@@ -472,7 +608,11 @@ internal sealed class Puller(LibraryTree tree, SyncedTree synced, ILocalFolder l
 
         private void Count(RemoteChange change, int by)
         {
-            if ((change as ItemRemoved)?.Item is { } removed)
+            if (change is ItemAdded { Item.IsFolder: true } added)
+            {
+                _ = by > 0 ? _comingFolders.Add(added.Key) : _comingFolders.Remove(added.Key);
+            }
+            else if ((change as ItemRemoved)?.Item is { } removed)
             {
                 Occupy(removed, by);
             }

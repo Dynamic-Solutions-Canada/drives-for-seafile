@@ -55,7 +55,8 @@ internal static class TroubleTests
         const int length = 300_000;
         string same = Long("same"), mine = Long("mine"), theirs = Long("theirs");
 
-        foreach (bool tellsCuts in new[] { true, false })
+        // A drive can only show a file whose parts nobody knows, and an ordinary folder cannot even do that.
+        foreach (bool tellsCuts in Computer.HasOrdinaryFolder ? [true] : new[] { true, false })
         {
             using Computer pc = new();
             await pc.OpenAllAsync();
@@ -175,7 +176,7 @@ internal static class TroubleTests
 
     private static async Task ChangesHereWhileSending()
     {
-        (string What, Action<PretendFolder> Change)[] cases =
+        (string What, Action<ITestFolder> Change)[] cases =
         [
             ("written again", folder => folder.Write("F/a.txt", "third")),
             ("replaced", folder => folder.Replace("F/a.txt", "third")),
@@ -194,7 +195,7 @@ internal static class TroubleTests
             ("deleted with its folder", folder => folder.Delete("F")),
         ];
 
-        foreach ((string what, Action<PretendFolder> change) in cases)
+        foreach ((string what, Action<ITestFolder> change) in cases)
         {
             foreach (bool isAtSave in new[] { false, true })
             {
@@ -323,7 +324,7 @@ internal static class TroubleTests
         pc.Server.Edit(all => all["other.txt"] = "3");
         await pc.SyncAsync();
         await pc.Folder.OpenAllAsync(pc.Sync);
-        Harness.Equal(PretendServer.IdOf("3"), pc.Folder.Files["other.txt"].Id, "a change there");
+        Harness.Equal("3", pc.ContentsOf("other.txt"), "a change there");
 
         // It may have been moved into the folder nobody can look into, so it is not deleted yet.
         pc.Folder.Delete("gone.txt");
@@ -370,7 +371,7 @@ internal static class TroubleTests
 
     private static async Task ChangesAfterLostAnswer()
     {
-        (string What, Action<PretendFolder> Change, string[] Expected)[] cases =
+        (string What, Action<ITestFolder> Change, string[] Expected)[] cases =
         [
             ("written again", folder => folder.Write("a.txt", "third"), ["a.txt = third"]),
             ("renamed", folder => folder.MoveTo("a.txt", "b.txt"), ["b.txt = second"]),
@@ -382,7 +383,7 @@ internal static class TroubleTests
             ("deleted", folder => folder.Delete("a.txt"), []),
         ];
 
-        foreach ((string what, Action<PretendFolder> change, string[] expected) in cases)
+        foreach ((string what, Action<ITestFolder> change, string[] expected) in cases)
         {
             using Computer pc = await WithFilesAsync(("a.txt", "first"));
             pc.Folder.Write("a.txt", "second");
@@ -494,7 +495,7 @@ internal static class TroubleTests
     private static async Task KeepsNamesThatLookAlike()
     {
         using Computer pc = await WithFilesAsync(("Plan.txt", "shown"), ("plan.txt", "hidden"), ("A/x", "shown"), ("a/y", "hidden"));
-        Harness.Check(pc.Folder.Files["Plan.txt"].Id == PretendServer.IdOf("shown") && pc.Folder.Files.Count == 2, "one of each to be shown");
+        Harness.Check(pc.ContentsOf("Plan.txt") == "shown" && pc.Folder.Files.Count == 2, "one of each to be shown");
         pc.Folder.Write("Plan.txt", "changed");
         await UntilCompleteAsync(pc);
         Harness.Same(["A = folder", "A/x = shown", "Plan.txt = changed", "a = folder", "a/y = hidden", "plan.txt = hidden"], pc.Server.Shown, "the server after a change");
@@ -616,6 +617,7 @@ internal static class TroubleTests
 
             await UntilCompleteAsync(pc);
             await pc.CheckSameAsync();
+            string[] left = Computer.HasOrdinaryFolder ? ["online.txt = o"] : [];
             Harness.Same(
                 [
                     "a.txt = a",
@@ -623,6 +625,7 @@ internal static class TroubleTests
                     $"both.txt = {(someoneWasQuicker ? "b2" : "b")}",
                     "gone.txt = g",
                     "new.txt = new",
+                    .. left,
                     "same.txt = s",
                     "theirs.txt = t",
                 ],
@@ -669,6 +672,15 @@ internal static class TroubleTests
         pc.Server.Edit(all => (all["F/b.txt"], all["F/new.txt"]) = ("b2", "n"));
         pc.LoseState();
         await UntilCompleteAsync(pc);
+
+        if (Computer.HasOrdinaryFolder)
+        {
+            // Nothing says any more that the older version was the server's, so it is kept, and cannot be sent.
+            string copy = pc.Folder.Files.Keys.Single(path => path.Contains("SFConflict", StringComparison.Ordinal));
+            Harness.Equal("b", pc.ContentsOf(copy), "the version from before");
+            pc.Folder.Delete(copy);
+        }
+
         await pc.CheckSameAsync();
         pc.Server.Edit(all => all["F/a.txt"] = "a2");
         await UntilCompleteAsync(pc);

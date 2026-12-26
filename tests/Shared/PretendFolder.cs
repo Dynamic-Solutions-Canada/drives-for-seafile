@@ -9,7 +9,7 @@ namespace SeafileSync.Tests;
 /// Stands in for the folder on Windows, both for the app and for the person using the computer. It is as strict as
 /// Windows about what can be made, moved and deleted, and forgets nothing when the app restarts.
 /// </summary>
-public sealed class PretendFolder : ILocalFolder, IDocumentFolder
+public sealed class PretendFolder : ILocalFolder, IDocumentFolder, ITestFolder
 {
     private readonly Item _top = new() { Name = string.Empty, Children = [] };
     private long _clock = 1_700_000_000;

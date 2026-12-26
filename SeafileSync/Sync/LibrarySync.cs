@@ -26,8 +26,17 @@ public sealed record SyncResult(int Received, int Saved, int Waiting, int HeldDe
     /// </summary>
     public int NotAllowed { get; init; }
 
+    /// <summary>How many files are being downloaded. A round after that puts them in place.</summary>
+    public int Coming { get; init; }
+
+    /// <summary>
+    /// How many files were deleted on the server and are still here, because there are so many that someone has to agree
+    /// first. Zero when nothing is held.
+    /// </summary>
+    public int HeldRemovals { get; init; }
+
     /// <summary>True when both sides have the same.</summary>
-    public bool IsComplete => Waiting == 0 && HeldDeletions == 0 && !HasMore;
+    public bool IsComplete => Waiting == 0 && HeldDeletions == 0 && Coming == 0 && HeldRemovals == 0 && !HasMore;
 }
 
 /// <summary>Keeps one library's folder on this computer and the library on the server the same, in both directions.</summary>
@@ -58,8 +67,15 @@ public sealed class LibrarySync : IDisposable
     private readonly Author? _author;
     private readonly TimeProvider _clock;
     private readonly LibraryTree _tree;
+    private readonly CloudPlace _place;
+    private readonly PairedFolder? _paired;
+    private readonly IgnoreFile? _ignoreFile;
     private readonly FileUploads _uploads;
     private readonly DeletionGuard _deletions;
+
+    /// <summary>The same for what is to be deleted here. Null in a drive, where files are only shown.</summary>
+    private readonly DeletionGuard? _removals;
+
     private readonly Func<IReadOnlyCollection<long>?> _findElsewhere;
     private readonly Pause _pause = new();
 
@@ -95,6 +111,9 @@ public sealed class LibrarySync : IDisposable
     /// <summary>The folders in which something changed here that may not be sent. Each round looks at them again.</summary>
     private volatile IReadOnlySet<string> _heldFolders = new HashSet<string>();
 
+    /// <summary>What the library says to leave out, as it was last read.</summary>
+    private volatile IgnoreRules _ignored = IgnoreRules.None;
+
     private volatile ChangeRules _rules = ChangeRules.None;
 
     /// <summary>What the last round went by, which includes what the server refused without having named a rule.</summary>
@@ -116,6 +135,7 @@ public sealed class LibrarySync : IDisposable
     /// Finds what was moved from this library to another one and is not on the server there yet, by key. It is asked when
     /// something is gone, and answers null when it cannot tell now. None is when null.
     /// </param>
+    /// <param name="paired">What is special about an ordinary folder. Null for a library in a drive.</param>
     public LibrarySync(
         SyncClient client,
         StateDatabase state,
@@ -123,7 +143,8 @@ public sealed class LibrarySync : IDisposable
         ILocalFolder local,
         Author? author,
         TimeProvider? clock = null,
-        Func<IReadOnlyCollection<long>?>? findElsewhere = null)
+        Func<IReadOnlyCollection<long>?>? findElsewhere = null,
+        PairedFolder? paired = null)
     {
         _findElsewhere = findElsewhere ?? (() => []);
         (_client, _local, _author, _clock) = (client, local, author, clock ?? TimeProvider.System);
@@ -132,6 +153,15 @@ public sealed class LibrarySync : IDisposable
         _tree = new LibraryTree(client, state);
         _uploads = new FileUploads(client, local, new KnownContents(client, _tree, _synced), _clock);
         _deletions = new DeletionGuard(_clock);
+        _paired = paired;
+        _place = new CloudPlace(_tree, paired?.CloudPath ?? string.Empty);
+
+        if (paired is not null)
+        {
+            _removals = new DeletionGuard(_clock);
+            _ignoreFile = new IgnoreFile(client, _tree, local, paired.CloudPath);
+        }
+
         _lookedAtAll = _clock.GetTimestamp();
     }
 
@@ -144,19 +174,22 @@ public sealed class LibrarySync : IDisposable
     }
 
     /// <summary>
-    /// What may not be changed on the server for now. Setting it has what was held back looked at again, if it may be sent.
+    /// What may not be changed on the server for now, with paths relative to the folder that is synced. It is set with those
+    /// of the whole library. Setting it has what was held back looked at again, if it may be sent.
     /// </summary>
     public ChangeRules Rules
     {
         get => _rules;
         set
         {
-            if (value.IsSameAs(_rules))
+            ChangeRules rules = value.Within(_place.Path);
+
+            if (rules.IsSameAs(_rules))
             {
                 return;
             }
 
-            _rules = value;
+            _rules = rules;
 
             foreach (string folder in _heldFolders)
             {
@@ -252,10 +285,45 @@ public sealed class LibrarySync : IDisposable
         {
             _deletions.Keep();
 
-            foreach (SyncedItem missing in LocalScan.Run(_local, _synced, null).Missing)
+            foreach (SyncedItem missing in LocalScan.Run(_local, _synced, null, _ignored).Missing)
             {
                 UnseenFolders.Forget(_synced, missing);
             }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Agrees to deleting here what was deleted on the server. The next round does it.</summary>
+    public void AllowRemovals()
+    {
+        _removals?.Allow();
+        _isUnfinished = true;
+    }
+
+    /// <summary>
+    /// Keeps the files that were deleted on the server and are still here. The next round sends them there again.
+    /// </summary>
+    public async Task KeepRemovedAsync(CancellationToken cancellation = default)
+    {
+        if (_removals is null)
+        {
+            return;
+        }
+
+        await EnterAsync(cancellation).ConfigureAwait(false);
+
+        try
+        {
+            foreach (SyncedItem item in _removals.Held.Select(_synced.Find).OfType<SyncedItem>().ToArray())
+            {
+                UnseenFolders.Forget(_synced, item);
+            }
+
+            _removals.Keep();
+            Notice(null);
         }
         finally
         {
@@ -284,7 +352,7 @@ public sealed class LibrarySync : IDisposable
         try
         {
             // Asked for once more, because a round may just have ended.
-            LocalScan scan = LocalScan.Run(_local, _synced, FindUnsentFolders());
+            LocalScan scan = LocalScan.Run(_local, _synced, FindUnsentFolders(), _ignored);
 
             if (scan.Missing.Count == 0 || _local.IsIntact)
             {
@@ -334,7 +402,8 @@ public sealed class LibrarySync : IDisposable
         if (key == SyncedTree.Top && string.IsNullOrEmpty(_synced.RootId))
         {
             string head = await _client.GetHeadAsync(cancellation).ConfigureAwait(false);
-            _synced.RootId = (await _client.GetCommitAsync(head, cancellation).ConfigureAwait(false)).RootId;
+            Commit present = await _client.GetCommitAsync(head, cancellation).ConfigureAwait(false);
+            _synced.RootId = await _place.FindAsync(present.RootId, cancellation).ConfigureAwait(false);
         }
 
         if (_synced.FolderIdOf(key) is not { Length: > 0 } id)
@@ -396,10 +465,7 @@ public sealed class LibrarySync : IDisposable
 
     private async Task<SyncResult> RunAsync(string? headId, HashSet<string>? folders, CancellationToken cancellation)
     {
-        Commit present;
-        LocalScan scan;
-        int received;
-        int waiting;
+        CaughtUp now;
         _applied = CurrentRules();
         HeldChanges held = new(_applied, _synced);
 
@@ -407,72 +473,112 @@ public sealed class LibrarySync : IDisposable
 
         try
         {
-            (present, scan, received, waiting) = await CatchUpAsync(headId, folders, held, cancellation).ConfigureAwait(false);
+            now = await CatchUpAsync(headId, folders, held, cancellation).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
 
-        if (!held.LeavesAny(scan) && !held.HasForgotten(scan))
+        int received = now.Received;
+
+        if (!held.LeavesAny(now.Scan) && !held.HasForgotten(now.Scan, _paired is not null))
         {
             _deletions.Hold([]);
-            return new SyncResult(received, 0, waiting, 0, false) { NotAllowed = NoteHeld(held, scan) };
+            return now.Result(received, waiting: now.Waiting) with { NotAllowed = NoteHeld(held, now.Scan) };
         }
 
-        if (IsStillDeleting(scan))
+        if (IsStillDeleting(now.Scan))
         {
-            return new SyncResult(received, 0, waiting + 1, 0, false);
+            return now.Result(received, waiting: now.Waiting + 1);
         }
 
-        LocalNode[] unsent = [.. scan.Nodes.Where(node => node.Item.Kind == LocalKind.File && (node.IsNew || node.IsChanged) && !held.HoldsContents(node))];
-        UploadedFiles uploaded = await _uploads.SendAsync(unsent, present.RootId, cancellation).ConfigureAwait(false);
+        LocalNode[] unsent = [.. now.Scan.Nodes.Where(node => node.Item.Kind == LocalKind.File && (node.IsNew || node.IsChanged) && !held.HoldsContents(node))];
+        UploadedFiles uploaded = await _uploads.SendAsync(unsent, now.FolderId, cancellation).ConfigureAwait(false);
+        (Dictionary<string, SentFile> sent, Dictionary<string, string> others) = await _uploads.CompareAsync(FindUnsendable(now.Scan, held), now.FolderId, cancellation).ConfigureAwait(false);
+
+        foreach ((string path, SentFile file) in uploaded.Sent)
+        {
+            sent[path] = file;
+        }
+
         await EnterAsync(cancellation).ConfigureAwait(false);
 
         try
         {
             RemoveGone(uploaded.Gone);
+            MakeRoom(others);
 
             // Sending may have taken long, so both sides are looked at once more.
-            (present, scan, int before, waiting) = await CatchUpAsync(null, folders, held, cancellation).ConfigureAwait(false);
+            now = await CatchUpAsync(null, folders, held, cancellation).ConfigureAwait(false);
+            received += now.Received;
 
-            if (IsStillDeleting(scan))
+            if (IsStillDeleting(now.Scan))
             {
-                return new SyncResult(received + before, 0, waiting + 1, 0, false);
+                return now.Result(received, waiting: now.Waiting + 1);
             }
 
-            Pusher pusher = new(_client, _tree, _synced, _local, scan, held, _deletions, _author, _clock);
+            Pusher pusher = new(_client, _tree, _place, _synced, _local, now.Scan, held, _deletions, _paired is not null, _author, _clock);
             PushResult pushed;
 
             try
             {
-                pushed = await pusher.RunAsync(present, uploaded.Sent, cancellation).ConfigureAwait(false);
+                pushed = await pusher.RunAsync(now.Present, now.FolderId, sent, cancellation).ConfigureAwait(false);
             }
             catch (SeafileException e) when (IsNewRefusal(e))
             {
                 // Nothing was saved. The next round leaves out what the server objects to, and saves the rest.
-                return new SyncResult(received + before, 0, waiting + 1, 0, HasMore: true);
+                return now.Result(received, waiting: now.Waiting + 1) with { HasMore = true };
             }
             catch (SeafileException e) when (e.Error == SeafileError.QuotaExceeded)
             {
                 // Once an account is full, the server takes no save at all, not even one that only deletes.
-                return new SyncResult(received + before, 0, waiting + 1, 0, HasMore: false) { NoSpace = true };
+                return now.Result(received, waiting: now.Waiting + 1) with { NoSpace = true };
             }
 
             _deletions.Pass(pushed.Deleted);
 
             // What other people saved at the same moment, and what the server had under a name used here, comes in now.
-            (_, LocalScan last, int after, waiting) = await CatchUpAsync(pushed.HeadId ?? present.Id, folders, held, cancellation).ConfigureAwait(false);
-            int unsaved = Math.Max(pushed.Waiting, held.LeavesAny(last) && pushed.HeldDeletions == 0 ? 1 : 0);
-            return new SyncResult(received + before + after, pushed.Saved, uploaded.HasMore ? waiting : Math.Max(waiting, unsaved), pushed.HeldDeletions, uploaded.HasMore)
+            now = await CatchUpAsync(pushed.HeadId ?? now.Present.Id, folders, held, cancellation).ConfigureAwait(false);
+            int unsaved = Math.Max(pushed.Waiting, held.LeavesAny(now.Scan) && pushed.HeldDeletions == 0 ? 1 : 0);
+            return now.Result(received + now.Received, waiting: uploaded.HasMore ? now.Waiting : Math.Max(now.Waiting, unsaved)) with
             {
+                Saved = pushed.Saved,
+                HeldDeletions = pushed.HeldDeletions,
+                HasMore = uploaded.HasMore,
                 NoSpace = uploaded.NoSpace,
-                NotAllowed = NoteHeld(held, last),
+                NotAllowed = NoteHeld(held, now.Scan),
             };
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// New files in an ordinary folder that may not be sent. The server can have the same ones, and nothing on them says so.
+    /// </summary>
+    private LocalNode[] FindUnsendable(LocalScan scan, HeldChanges held) => _paired is null
+        ? []
+        : [.. scan.Nodes.Where(node => node is { IsNew: true, Item: { Kind: LocalKind.File, ContentsId: null } } && held.HoldsContents(node))];
+
+    /// <summary>
+    /// Gives files that may not be sent, and of which the server has another version, the name of a second copy. Otherwise
+    /// each would keep the other out for ever.
+    /// </summary>
+    /// <param name="files">Their stamps by path.</param>
+    private void MakeRoom(Dictionary<string, string> files)
+    {
+        foreach ((string path, string stamp) in files)
+        {
+            int slash = path.LastIndexOf('/');
+            HashSet<string> names = new(_local.Read(slash < 0 ? string.Empty : path[..slash], new Dictionary<string, SyncedItem>()).Select(item => item.Name), StringComparer.OrdinalIgnoreCase);
+
+            if (_local.IsStill(path, stamp))
+            {
+                _local.Rename(path, NameCopy(path[(slash + 1)..], names.Contains));
+            }
         }
     }
 
@@ -502,7 +608,7 @@ public sealed class LibrarySync : IDisposable
     private bool IsNewRefusal(SeafileException e)
     {
         bool isNew = e is { Error: SeafileError.FileLocked or SeafileError.FolderReadOnly, Item: { } item }
-            && _refused.TryAdd(item, (e.Error == SeafileError.FileLocked, _clock.GetUtcNow() + BelieveRefusal));
+            && _refused.TryAdd(ChangeRules.RelativeTo(_place.Path, item), (e.Error == SeafileError.FileLocked, _clock.GetUtcNow() + BelieveRefusal));
         NoteNextRetry();
         return isNew;
     }
@@ -518,7 +624,7 @@ public sealed class LibrarySync : IDisposable
     }
 
     /// <summary>Brings in what changed on the server, and looks at what changed here.</summary>
-    private async Task<(Commit Present, LocalScan Scan, int Received, int Waiting)> CatchUpAsync(
+    private async Task<CaughtUp> CatchUpAsync(
         string? headId,
         HashSet<string>? folders,
         HeldChanges held,
@@ -528,6 +634,13 @@ public sealed class LibrarySync : IDisposable
         Commit present = await _client.GetCommitAsync(headId, cancellation).ConfigureAwait(false);
         await SaveRecord.FinishLastAsync(_client, present, _synced, _local, cancellation).ConfigureAwait(false);
         await NoteStateAsync(present, cancellation).ConfigureAwait(false);
+        string folderId = await _place.FindAsync(present.RootId, cancellation).ConfigureAwait(false);
+
+        if (_ignoreFile is not null)
+        {
+            _ignored = await _ignoreFile.ReadAsync(present.RootId, cancellation).ConfigureAwait(false);
+        }
+
         LocalScan scan = Scan(folders);
 
         if (await ListFilledAsync(folders, cancellation).ConfigureAwait(false))
@@ -540,7 +653,7 @@ public sealed class LibrarySync : IDisposable
             scan = Scan(folders);
         }
 
-        PullResult pulled = await new Puller(_tree, _synced, _local, scan, NameCopy).RunAsync(present.RootId, cancellation).ConfigureAwait(false);
+        PullResult pulled = await new Puller(_tree, _synced, _local, scan, NameCopy, _paired?.Contents, _removals).RunAsync(folderId, cancellation).ConfigureAwait(false);
 
         if (pulled.Made > 0)
         {
@@ -549,7 +662,23 @@ public sealed class LibrarySync : IDisposable
         }
 
         int away = CountElsewhere(scan, held);
-        return (present, scan, pulled.Made, pulled.Waiting + scan.Uncertain + away);
+        return new CaughtUp(present, folderId, scan, pulled.Made, pulled.Waiting + scan.Uncertain + away) { Coming = pulled.Coming, HeldRemovals = pulled.HeldRemovals };
+    }
+
+    /// <summary>What there is on both sides once the server's changes were brought in.</summary>
+    /// <param name="Present">The state the server is in.</param>
+    /// <param name="FolderId">The synced folder in that state.</param>
+    /// <param name="Scan">What is here.</param>
+    /// <param name="Received">How many of the server's changes were made here.</param>
+    /// <param name="Waiting">How many have to wait.</param>
+    private sealed record CaughtUp(Commit Present, string FolderId, LocalScan Scan, int Received, int Waiting)
+    {
+        public int Coming { get; init; }
+
+        public int HeldRemovals { get; init; }
+
+        /// <summary>How a round ends that saves nothing.</summary>
+        public SyncResult Result(int received, int waiting) => new(received, 0, waiting, 0, HasMore: false) { Coming = Coming, HeldRemovals = HeldRemovals };
     }
 
     /// <summary>
@@ -645,8 +774,12 @@ public sealed class LibrarySync : IDisposable
             _lookedAtAll = _clock.GetTimestamp();
         }
 
-        LocalScan scan = LocalScan.Run(_local, _synced, folders);
-        return scan.Missing.Count == 0 || _local.IsIntact ? scan : throw new FolderLostException();
+        LocalScan scan = LocalScan.Run(_local, _synced, folders, _ignored);
+
+        // Another ordinary folder in the place of this one, such as a restored copy, can have files of all the same names.
+        // Nothing would be missing then, but older files would be sent over newer ones.
+        bool isCertain = _paired is null && scan.Missing.Count == 0;
+        return isCertain || _local.IsIntact ? scan : throw new FolderLostException();
     }
 
     /// <summary>Takes away what is shown here although its contents are nowhere any more.</summary>

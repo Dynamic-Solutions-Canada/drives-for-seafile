@@ -38,11 +38,13 @@ internal sealed record PushResult(string? HeadId, int Saved, int Waiting, int De
 internal sealed class Pusher(
     SyncClient client,
     LibraryTree tree,
+    CloudPlace place,
     SyncedTree synced,
     ILocalFolder local,
     LocalScan scan,
     HeldChanges held,
     DeletionGuard deletions,
+    bool isOrdinary,
     Author? author,
     TimeProvider clock)
 {
@@ -67,26 +69,28 @@ internal sealed class Pusher(
 
     /// <summary>Saves everything that can be saved now.</summary>
     /// <param name="present">The state the server is in, which has already been brought in here.</param>
+    /// <param name="folderId">The synced folder in that state.</param>
     /// <param name="sent">The files that were sent, by path.</param>
     /// <param name="cancellation">Stops it before the change is saved.</param>
-    public async Task<PushResult> RunAsync(Commit present, IReadOnlyDictionary<string, SentFile> sent, CancellationToken cancellation)
+    public async Task<PushResult> RunAsync(Commit present, string folderId, IReadOnlyDictionary<string, SentFile> sent, CancellationToken cancellation)
     {
-        _draft = new Draft(tree, synced, present.RootId);
+        _draft = new Draft(tree, synced, folderId);
 
         // What moved is taken out first, so that nothing is deleted together with the folder it was in.
-        HashSet<LocalNode> moved = await TakeOutMovedAsync(cancellation).ConfigureAwait(false);
+        DraftMoves moves = new(_draft, synced);
+        await moves.TakeOutAsync(scan.Nodes.Where(node => node.IsMoved && !held.HoldsMove(node)), cancellation).ConfigureAwait(false);
         SyncedItem[] counted = [.. scan.Missing.Where(gone => !held.HoldsDeletion(gone) && !deletions.IsAllowed(gone.Key))];
         int allowance = deletions.Allowance;
         int files = await CountFilesAsync(counted, allowance, cancellation).ConfigureAwait(false);
-        bool isHeld = files > allowance;
+        bool isHeld = files > allowance || (files > 0 && isOrdinary && !scan.Nodes.Any(node => node.Item.Kind == LocalKind.File));
         deletions.Hold(isHeld ? counted.Select(gone => gone.Key) : []);
+        List<SyncedItem> going = [];
 
         foreach (SyncedItem gone in scan.Missing)
         {
             if (!held.HoldsDeletion(gone) && (!isHeld || deletions.IsAllowed(gone.Key)))
             {
-                await DeleteAsync(gone, isNamed: true, cancellation).ConfigureAwait(false);
-                _gone.Add(gone);
+                going.Add(gone);
             }
             else if (await _draft.FindAsync(gone.Key, cancellation).ConfigureAwait(false) is { } there)
             {
@@ -94,81 +98,35 @@ internal sealed class Pusher(
             }
         }
 
-        foreach (LocalNode node in scan.Nodes.Where(node => node.IsNew || node.IsMoved || node.IsChanged))
+        await moves.SettleAsync(going, _held, cancellation).ConfigureAwait(false);
+        _waiting += moves.Waiting;
+
+        foreach (SyncedItem gone in going)
         {
-            await PlaceAsync(node, moved, sent, cancellation).ConfigureAwait(false);
+            await DeleteAsync(gone, isNamed: true, cancellation).ConfigureAwait(false);
+            _gone.Add(gone);
         }
 
-        await CheckNothingIsLostAsync(moved, cancellation).ConfigureAwait(false);
+        foreach (LocalNode node in scan.Nodes.Where(node => node.IsNew || node.IsMoved || node.IsChanged))
+        {
+            await PlaceAsync(node, moves, sent, cancellation).ConfigureAwait(false);
+        }
 
-        (string rootId, Dictionary<string, byte[]> records) = _draft.Write(clock.GetUtcNow().ToUnixTimeSeconds());
+        moves.CheckNothingIsLost();
+
+        (string nextId, Dictionary<string, byte[]> records) = _draft.Write(clock.GetUtcNow().ToUnixTimeSeconds());
         SaveRecord agreed = Agree(present.Id);
-        string? headId = rootId == present.RootId ? null : await SaveAsync(present, rootId, records, agreed, cancellation).ConfigureAwait(false);
+        string? headId = nextId == folderId ? null : await SaveAsync(present, nextId, records, agreed, cancellation).ConfigureAwait(false);
         agreed.WriteDown(synced, local, item => item.Path);
         return new PushResult(headId, _placed.Count + _gone.Count, _waiting, isHeld ? 0 : files, isHeld ? files : 0);
     }
 
-    /// <summary>
-    /// Takes every moved item out of the folder it was in. One whose old place the server no longer has is not
-    /// among them; the server's own change to it has to be brought in first.
-    /// </summary>
-    private async Task<HashSet<LocalNode>> TakeOutMovedAsync(CancellationToken cancellation)
-    {
-        HashSet<LocalNode> moved = [];
-
-        foreach (LocalNode node in scan.Nodes.Where(node => node.IsMoved && !held.HoldsMove(node)))
-        {
-            if (await _draft.FindAsync(node.Synced!.Key, cancellation).ConfigureAwait(false) is null || !await CanHoldAsync(node.Parent!, cancellation).ConfigureAwait(false))
-            {
-                _waiting++;
-                continue;
-            }
-
-            moved.Add(node);
-        }
-
-        foreach (LocalNode node in moved)
-        {
-            Draft.Detach((await _draft.FindAsync(node.Synced!.Key, cancellation).ConfigureAwait(false))!);
-        }
-
-        return moved;
-    }
-
-    /// <summary>
-    /// Makes sure that everything taken out was put back somewhere. Anything left over would be deleted from the server.
-    /// </summary>
-    private async Task CheckNothingIsLostAsync(IEnumerable<LocalNode> moved, CancellationToken cancellation)
-    {
-        foreach (LocalNode node in moved)
-        {
-            if (await _draft.FindAsync(node.Synced!.Key, cancellation).ConfigureAwait(false) is not { Parent: { } folder } || !Draft.IsAtOrIn(folder, _draft.Top))
-            {
-                throw new SyncBlockedException("A moved item has no place yet.");
-            }
-        }
-    }
-
-    /// <summary>Whether a folder here has, or is about to get, a folder on the server that things can be put into.</summary>
-    private async Task<bool> CanHoldAsync(LocalNode folder, CancellationToken cancellation)
-    {
-        for (LocalNode? current = folder; current is not null; current = current.Parent)
-        {
-            if (current.Key is { } key && await _draft.FindAsync(key, cancellation).ConfigureAwait(false) is null)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     /// <summary>Puts one item that was seen here into the draft, if it is not there already.</summary>
-    private async Task PlaceAsync(LocalNode node, HashSet<LocalNode> moved, IReadOnlyDictionary<string, SentFile> sent, CancellationToken cancellation)
+    private async Task PlaceAsync(LocalNode node, DraftMoves moves, IReadOnlyDictionary<string, SentFile> sent, CancellationToken cancellation)
     {
         bool isHeldNew = node.IsNew && held.HoldsContents(node);
 
-        if (isHeldNew && node.Item.Key is null)
+        if (isHeldNew && node.Item.Key is null && !isOrdinary)
         {
             return;
         }
@@ -181,7 +139,7 @@ internal sealed class Pusher(
 
         if (isHeldNew)
         {
-            await RecogniseAsync(node, folder, cancellation).ConfigureAwait(false);
+            await RecogniseAsync(node, folder, SentFor(node, sent), cancellation).ConfigureAwait(false);
             return;
         }
 
@@ -199,7 +157,7 @@ internal sealed class Pusher(
             return;
         }
 
-        bool isMoved = node.IsMoved && moved.Contains(node);
+        bool isMoved = node.IsMoved && moves.Contains(node);
 
         if (isMoved)
         {
@@ -327,7 +285,11 @@ internal sealed class Pusher(
     /// Takes something this app once put here for what the server has under the same name, without changing anything
     /// there. An older version of a file is recognised as that, and the next look at the server brings the new one.
     /// </summary>
-    private async Task RecogniseAsync(LocalNode node, DraftItem folder, CancellationToken cancellation)
+    /// <param name="node">What is here.</param>
+    /// <param name="folder">The folder it is in, as the server has it.</param>
+    /// <param name="same">What was found out about a file that says nothing itself: that the server has the same.</param>
+    /// <param name="cancellation">Stops any requests this needs.</param>
+    private async Task RecogniseAsync(LocalNode node, DraftItem folder, SentFile? same, CancellationToken cancellation)
     {
         if (Draft.ChildNamed(folder, node.Item.Name) is not { } there || there.Entry.IsFolder != node.IsFolder)
         {
@@ -344,6 +306,10 @@ internal sealed class Pusher(
         else if (node.Item.ContentsId is { } known)
         {
             _placed.Add((node, there.Entry with { Id = known, Size = node.Item.Size, Modified = node.Item.Modified }, null));
+        }
+        else if (same is not null && same.Id == there.Entry.Id)
+        {
+            _placed.Add((node, there.Entry, same.Stamp));
         }
     }
 
@@ -489,8 +455,16 @@ internal sealed class Pusher(
 
     /// <summary>Saves the draft as the library's next state.</summary>
     /// <returns>The state the library is in afterwards, which also has what others saved at the same moment.</returns>
-    private async Task<string> SaveAsync(Commit present, string rootId, Dictionary<string, byte[]> records, SaveRecord agreed, CancellationToken cancellation)
+    private async Task<string> SaveAsync(Commit present, string folderId, Dictionary<string, byte[]> records, SaveRecord agreed, CancellationToken cancellation)
     {
+        long now = clock.GetUtcNow().ToUnixTimeSeconds();
+        (string rootId, Dictionary<string, byte[]> around) = await place.PutAsync(present.RootId, folderId, now, cancellation).ConfigureAwait(false);
+
+        foreach ((string id, byte[] contents) in around)
+        {
+            records[id] = contents;
+        }
+
         IReadOnlySet<string> missing = await client.FindMissingObjectsAsync(records.Keys, cancellation).ConfigureAwait(false);
         await client.SendObjectsAsync(records.Where(record => missing.Contains(record.Key)), cancellation).ConfigureAwait(false);
         tree.Keep(records);
@@ -500,7 +474,7 @@ internal sealed class Pusher(
             throw new FolderLostException();
         }
 
-        Commit next = present.Next(rootId, author!, _summary.ToString(), clock.GetUtcNow().ToUnixTimeSeconds());
+        Commit next = present.Next(rootId, author!, _summary.ToString(), now);
 
         // From here on the change may be saved even if no answer comes, so it is written down first and no longer stopped.
         (agreed with { CommitId = next.Id }).Keep(synced);

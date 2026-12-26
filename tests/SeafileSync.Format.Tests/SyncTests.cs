@@ -9,9 +9,6 @@ namespace SeafileSync.Tests;
 /// <summary>Keeping a folder on this computer and a library the same, with changes on both sides.</summary>
 internal static class SyncTests
 {
-    /// <summary>How many failed searches are told in full.</summary>
-    private const int MostShown = 2;
-
     public static readonly (string, Func<Task>)[] All =
     [
         ("every kind of change here reaches the server", SendsEveryChange),
@@ -29,6 +26,8 @@ internal static class SyncTests
         ("a file saved the way Word does it is a change, not a deletion", RecognisesReplacedFile),
         ("a changed file is not mixed up with one that got its name elsewhere", KeepsFilesApart),
         ("names swapped on either side end up swapped on both", SwapsNames),
+        ("a folder that gets other capitals on the server while something in it changes keeps everything", FollowsOtherCapitals),
+        ("folders that swap names on the server keep everything in them", SwapsFolders),
         ("different things moved to the same name on both sides both stay", SettlesCrossedMoves),
         ("folders moved into each other on both sides end up somewhere", SettlesFoldersMovedIntoEachOther),
         ("a folder named like a file on the server is kept once", KeepsFolderNamedLikeFile),
@@ -43,6 +42,8 @@ internal static class SyncTests
         ("small deletions add up for a while", AddsUpDeletions),
         ("a program that never stops deleting holds nothing up", GoesOnDespiteDeletions),
         ("what takes the place of held files waits for them", WaitsForHeldPlace),
+        ("what is moved into the place of held files waits where it was", WaitsToMoveIntoHeldPlace),
+        ("a folder made anew, with a file from the old one, does not wait for what the server deleted", MovesOutOfEmptiedFolder),
         ("a folder nobody opened is deleted when someone meant it", DeletesUnopenedFolder),
         ("rounds wait while a folder moves to another library", WaitsForMove),
         ("changes to a file someone else has locked wait and hold nothing up", WaitsForLock),
@@ -57,9 +58,6 @@ internal static class SyncTests
         ("someone who may only read changes nothing", ReaderSendsNothing),
         ("losing the remembered state deletes nothing", SurvivesLostState),
         ("a large copy is saved in portions", SavesInPortions),
-        ("random changes on both sides lose nothing and end up the same", SurvivesRandomChanges),
-        ("the same with files in use, restarts and lost connections", SurvivesTrouble),
-        ("random changes at every moment of a round lose nothing", SurvivesChangesAnytime),
     ];
 
     private static async Task SendsEveryChange()
@@ -297,6 +295,55 @@ internal static class SyncTests
         await pc.CheckSameAsync();
     }
 
+    /// <summary>
+    /// On the server a folder gets other capitals in its name while a file in it changes too, so it does not have the ID it
+    /// had. Everything in it has to stay, also further down. <b>Found by the random search.</b>
+    /// </summary>
+    private static async Task FollowsOtherCapitals()
+    {
+        using Computer pc = new();
+        pc.Server.Edit(all => (all["Two/a.txt"], all["Two/Deep/b.txt"], all["Two/Deep/c.txt"]) = ("a", "b", "c"));
+        await pc.OpenAllAsync();
+        pc.Folder.Download("Two/Deep/b.txt", pc.Server.Read);
+        pc.Folder.Write("Two/mine.txt", "mine");
+        pc.Server.Edit(all =>
+        {
+            RandomChanges.Move(all, "Two", "TWO");
+            all["TWO/a.txt"] = "a2";
+        });
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Equal("b", pc.Folder.Files["TWO/Deep/b.txt"].Contents, "a file that was here, without downloading it again");
+        Harness.Same(["TWO = folder", "TWO/Deep = folder", "TWO/Deep/b.txt = b", "TWO/Deep/c.txt = c", "TWO/a.txt = a2", "TWO/mine.txt = mine"], pc.Server.Shown, "the server");
+        await pc.CheckSameAsync();
+    }
+
+    /// <summary>Two folders swap names on the server, each with folders of its own in it, and one of them changes as well.</summary>
+    private static async Task SwapsFolders()
+    {
+        foreach (bool isEdited in new[] { false, true })
+        {
+            using Computer pc = new();
+            pc.Server.Edit(all => (all["One/Deep/1.txt"], all["One/x.txt"], all["Two/Deep/2.txt"], all["Two/y.txt"]) = ("1", "x", "2", "y"));
+            await pc.OpenAllAsync();
+            pc.Folder.Write("One/Deep/mine.txt", "mine");
+            pc.Server.Edit(all =>
+            {
+                RandomChanges.Move(all, "One", "Three");
+                RandomChanges.Move(all, "Two", "One");
+                RandomChanges.Move(all, "Three", "Two");
+
+                if (isEdited)
+                {
+                    all["Two/x.txt"] = "x2";
+                }
+            });
+            await pc.SyncUntilCompleteAsync([]);
+            await pc.CheckSameAsync();
+            string[] contents = [.. pc.Server.Contents.Values.OfType<string>().Order(StringComparer.Ordinal)];
+            Harness.Same(["1", "2", "mine", isEdited ? "x2" : "x", "y"], contents, "the files");
+        }
+    }
+
     private static async Task SettlesCrossedMoves()
     {
         using Computer pc = new();
@@ -525,6 +572,70 @@ internal static class SyncTests
         await pc.CheckSameAsync();
     }
 
+    /// <summary>
+    /// Someone deletes a large folder, makes another one of the same name, and moves things into it that were elsewhere, also
+    /// out of folders that are deleted then.
+    /// </summary>
+    private static async Task WaitsToMoveIntoHeldPlace()
+    {
+        using Computer pc = await WithFilesAsync(LibrarySync.MostDeletions + 1);
+
+        foreach (string folder in new[] { "Old", "Moved", "Moved/Deep" })
+        {
+            pc.Folder.MakeFolder(folder);
+        }
+
+        pc.Folder.Write("Old/letter.txt", "l");
+        pc.Folder.Write("Old/rest.txt", "r");
+        pc.Folder.Write("Moved/x.txt", "x");
+        pc.Folder.Write("Moved/Deep/y.txt", "y");
+        await pc.SyncUntilCompleteAsync([]);
+
+        pc.Folder.Delete("Many");
+        pc.Folder.MakeFolder("Many");
+        pc.Folder.MakeFolder("Many/New");
+        pc.Folder.MoveTo("Old/letter.txt", "Many/New/letter.txt");
+        pc.Folder.Delete("Old");
+        pc.Folder.MoveTo("Moved", "Many/Moved");
+        SyncResult result = await pc.SyncAsync();
+        Harness.Check(result is { HeldDeletions: > 0, Waiting: > 0 }, $"the moves to wait, not {result}");
+        Harness.Equal("l", pc.Server.Contents["Old/letter.txt"], "the file where it was");
+        Harness.Equal("y", pc.Server.Contents["Moved/Deep/y.txt"], "the folder where it was");
+
+        // Everything else goes on meanwhile.
+        pc.Folder.Write("other.txt", "o");
+        await pc.SyncAsync();
+        Harness.Equal("o", pc.Server.Contents["other.txt"], "another file");
+
+        pc.Sync.AllowDeletions();
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Same(
+            ["Many = folder", "Many/Moved = folder", "Many/Moved/Deep = folder", "Many/Moved/Deep/y.txt = y", "Many/Moved/x.txt = x", "Many/New = folder", "Many/New/letter.txt = l", "other.txt = o"],
+            pc.Server.Shown,
+            "the server");
+        await pc.CheckSameAsync();
+    }
+
+    private static async Task MovesOutOfEmptiedFolder()
+    {
+        using Computer pc = new();
+        pc.Server.Edit(all => (all["F/a.txt"], all["F/Deep/b.txt"], all["c.txt"]) = ("a", "b", "c"));
+        await pc.OpenAllAsync();
+        pc.Folder.MoveTo("F/Deep/b.txt", "b.txt");
+        pc.Folder.Delete("F");
+        pc.Folder.MakeFolder("F");
+        pc.Folder.MoveTo("b.txt", "F/b.txt");
+        pc.Folder.Write("F/b.txt", "b, changed");
+        pc.Server.Edit(all =>
+        {
+            all.Remove("F/Deep/b.txt");
+            all.Remove("F/a.txt");
+        });
+        await pc.SyncUntilCompleteAsync([]);
+        await pc.CheckSameAsync();
+        Harness.Equal("b, changed", pc.Server.Contents["F/b.txt"], "the file that was kept here");
+    }
+
     private static async Task DeletesUnopenedFolder()
     {
         using Computer pc = new();
@@ -586,7 +697,7 @@ internal static class SyncTests
         await pc.OpenAllAsync();
         string[] locked = ["F/edited.txt", "F/deleted.txt", "F/renamed.txt", "Gone/kept.txt"];
         pc.Server.Locked.UnionWith(locked);
-        pc.Sync.Rules = new ChangeRules([.. locked.Select(path => new FileLock(path, IsMine: false))], []);
+        pc.SetRules(new ChangeRules([.. locked.Select(path => new FileLock(path, IsMine: false))], []));
         pc.Folder.Write("F/edited.txt", "1 mine");
         pc.Folder.Delete("F/deleted.txt");
         pc.Folder.MoveTo("F/renamed.txt", "F/other name.txt");
@@ -619,7 +730,7 @@ internal static class SyncTests
         pc.Server.Edit(all => all["plan.docx"] = "old");
         await pc.OpenAllAsync();
         pc.Server.Locked.Add("plan.docx");
-        pc.Sync.Rules = new ChangeRules([new FileLock("plan.docx", IsMine: false)], []);
+        pc.SetRules(new ChangeRules([new FileLock("plan.docx", IsMine: false)], []));
         pc.Folder.Write("plan.docx", "mine");
         await pc.SyncAsync();
         pc.Server.Edit(all => all["plan.docx"] = "theirs");
@@ -637,7 +748,7 @@ internal static class SyncTests
         using Computer pc = new();
         pc.Server.Edit(all => (all["Open/a.txt"], all["Fixed/b.txt"], all["Fixed/Deep/c.txt"], all["Fixed/Ours/d.txt"]) = ("a", "b", "c", "d"));
         await pc.OpenAllAsync();
-        pc.Sync.Rules = new ChangeRules([], [new FolderRight("Fixed", CanWrite: false, IsPersonal: false), new FolderRight("Fixed/Ours", CanWrite: true, IsPersonal: false)]);
+        pc.SetRules(new ChangeRules([], [new FolderRight("Fixed", CanWrite: false, IsPersonal: false), new FolderRight("Fixed/Ours", CanWrite: true, IsPersonal: false)]));
         pc.Server.ReadOnly.UnionWith(["Fixed/b.txt", "Fixed/new.txt", "Fixed/New", "Fixed/Deep"]);
         pc.Folder.Write("Fixed/b.txt", "b2");
         pc.Folder.Write("Fixed/new.txt", "n");
@@ -787,8 +898,11 @@ internal static class SyncTests
         pc.LoseState();
         await pc.SyncAsync();
         await pc.SyncAsync();
+
+        // Nothing says any more that this computer's version of the second file is merely old, so that is kept too.
+        string[] old = Computer.HasOrdinaryFolder ? [$"F/b.txt (SFConflict Test PC {Computer.TimeInNames}).txt = b"] : [];
         Harness.Same(
-            ["Closed = folder", "Closed/c.txt = c", "F = folder", "F/a.txt = a", $"F/a.txt (SFConflict Test PC {Computer.TimeInNames}).txt = mine", "F/b.txt = theirs", "new.txt = new"],
+            ["Closed = folder", "Closed/c.txt = c", "F = folder", "F/a.txt = a", $"F/a.txt (SFConflict Test PC {Computer.TimeInNames}).txt = mine", "F/b.txt = theirs", .. old, "new.txt = new"],
             pc.Server.Shown,
             "the server");
         await pc.CheckSameAsync();
@@ -805,202 +919,5 @@ internal static class SyncTests
         await pc.SyncAsync();
         Harness.Check((await pc.SyncAsync()).IsComplete, "complete after the third");
         await pc.CheckSameAsync();
-    }
-
-    private static Task SurvivesRandomChanges() => RunRandomAsync(0, (random, pc, changes) => RunRandomLibraryAsync(random, pc, changes, withTrouble: false));
-
-    private static Task SurvivesTrouble() => RunRandomAsync(1, (random, pc, changes) => RunRandomLibraryAsync(random, pc, changes, withTrouble: true));
-
-    private static Task SurvivesChangesAnytime() => RunRandomAsync(2, ChangeAnytimeAsync);
-
-    /// <summary>
-    /// Goes through many small libraries, each with its own random changes. For a longer search, set SYNC_TEST_LIBRARIES
-    /// to how many and SYNC_TEST_FIRST to a number nobody has tried yet. Both together repeat a single one.
-    /// </summary>
-    /// <param name="kind">Gives each kind of search its own random numbers.</param>
-    /// <param name="search">What to do with one library.</param>
-    private static async Task RunRandomAsync(int kind, Func<Random, Computer, RandomChanges, Task> search)
-    {
-        int first = ReadNumber("SYNC_TEST_FIRST", 0);
-        int count = ReadNumber("SYNC_TEST_LIBRARIES", 100);
-        List<string> failures = [];
-
-        await Parallel.ForEachAsync(Enumerable.Range(first, count), async (library, _) =>
-        {
-            Random random = new((library * 3) + kind);
-            using Computer pc = new();
-            RandomChanges changes = new(random, pc);
-
-            try
-            {
-                await search(random, pc, changes);
-            }
-            catch (Exception e)
-            {
-                lock (failures)
-                {
-                    string[] story = [.. changes.Story.Distinct()];
-                    failures.Add($"Library {library}: {e}\n{string.Join('\n', count == 1 ? changes.Story : story.TakeLast(30))}");
-                }
-            }
-        });
-
-        Harness.Check(failures.Count == 0, $"no failures, not {failures.Count}, such as\n{string.Join("\n\n", failures.OrderBy(failure => failure.Length).Take(MostShown))}\n");
-    }
-
-    /// <summary>
-    /// Changes both sides while the app is in the middle of something, again and again, and lets rounds fail as well.
-    /// Whatever was written and never replaced has to be there in the end, and both sides have to be the same.
-    /// </summary>
-    private static async Task ChangeAnytimeAsync(Random random, Computer pc, RandomChanges changes)
-    {
-        changes.Start();
-        await pc.OpenAllAsync();
-        bool isBusy = false;
-        pc.Folder.ChangesAnytime = true;
-
-        void MaybeChange()
-        {
-            // Changing something looks at the server, which must not start this again.
-            if (!isBusy && random.Next(12) == 0)
-            {
-                isBusy = true;
-                changes.MakeSome();
-                isBusy = false;
-            }
-        }
-
-        for (int round = 0; round < 8; round++)
-        {
-            await pc.OpenAllAsync();
-            changes.MakeSome();
-            pc.Server.BeforeRequest = MaybeChange;
-            pc.Folder.BeforeChange = random.Next(3) == 0 ? MaybeChange : null;
-            pc.Folder.WhileReading = random.Next(3) == 0 ? MaybeChange : null;
-            pc.Folder.StopAfterChanges = random.Next(5) == 0 ? random.Next(6) : null;
-            pc.Server.LoseNextAnswer = random.Next(5) == 0;
-
-            try
-            {
-                changes.Story.Add($"sync: {await pc.SyncAsync()}");
-            }
-            catch (Exception e) when (e is StoppedException or SeafileException or IOException)
-            {
-                changes.Story.Add($"sync: failed, {e.GetType().Name}");
-                pc.Restart();
-
-                if (changes.IsSomethingAway && random.Next(2) == 0)
-                {
-                    // What was only half removed here is wanted again.
-                    changes.PutBack();
-                }
-            }
-
-            pc.Server.BeforeRequest = null;
-            (pc.Folder.BeforeChange, pc.Folder.WhileReading, pc.Folder.StopAfterChanges, pc.Server.LoseNextAnswer) = (null, null, null, false);
-            pc.Describe(changes.Story);
-        }
-
-        await pc.SyncUntilCompleteAsync(changes.Story);
-        await pc.CheckSameAsync();
-        HashSet<string> left = [.. pc.Server.Contents.Values.OfType<string>()];
-        Harness.Same([], changes.EverythingStillWanted().Where(contents => !left.Contains(contents)), "contents that were lost");
-    }
-
-    /// <summary>
-    /// Changes both sides at random, syncs, and checks that both have the same, that nothing newly written was lost and
-    /// that nothing deleted came back.
-    /// </summary>
-    private static async Task RunRandomLibraryAsync(Random random, Computer pc, RandomChanges changes, bool withTrouble)
-    {
-        const int rounds = 8;
-        changes.Start();
-        await pc.OpenAllAsync();
-
-        for (int round = 0; round < rounds; round++)
-        {
-            SortedDictionary<string, string?> before = pc.Server.Contents;
-            changes.MakeSome();
-            HashSet<string> mustSurvive = changes.MustSurvive(before);
-            HashSet<string> mustBeGone = changes.MustBeGone(before);
-
-            if (withTrouble)
-            {
-                await TroubleAsync(random, pc, changes.Story);
-            }
-
-            await pc.SyncUntilCompleteAsync(changes.Story);
-            await pc.CheckSameAsync();
-            HashSet<string> left = [.. pc.Server.Contents.Values.OfType<string>()];
-            Harness.Same([], mustSurvive.Where(contents => !left.Contains(contents)), "contents that were lost");
-            Harness.Same([], mustBeGone.Where(left.Contains), "contents that came back");
-        }
-    }
-
-    /// <summary>
-    /// A number from the environment. One that cannot be read fails, because quietly taking the normal one would search
-    /// the same libraries again and look like a pass.
-    /// </summary>
-    private static int ReadNumber(string variable, int normal) => Environment.GetEnvironmentVariable(variable) is { Length: > 0 } text
-        ? int.Parse(text, System.Globalization.CultureInfo.InvariantCulture)
-        : normal;
-
-    /// <summary>Lets a few rounds go wrong in different ways.</summary>
-    private static async Task TroubleAsync(Random random, Computer pc, List<string> story)
-    {
-        pc.Folder.IsBusy = () => random.Next(4) == 0;
-
-        for (int i = 0; i < 3; i++)
-        {
-            RestrictSome(random, pc, story);
-
-            pc.Folder.StopAfterChanges = random.Next(3) == 0 ? random.Next(6) : null;
-            pc.Server.LoseNextAnswer = random.Next(3) == 0;
-
-            try
-            {
-                story.Add($"sync: {await pc.SyncAsync()}");
-            }
-            catch (Exception e) when (e is StoppedException or SeafileException or IOException)
-            {
-                story.Add($"sync: failed, {e.GetType().Name}");
-                pc.Restart();
-            }
-
-            pc.Describe(story);
-        }
-
-        pc.Folder.IsBusy = () => false;
-        pc.Folder.StopAfterChanges = null;
-        pc.Server.LoseNextAnswer = false;
-        pc.Server.Locked.Clear();
-        pc.Server.ReadOnly.Clear();
-        pc.Sync.Rules = ChangeRules.None;
-
-        // Long enough for what the server refused without having said so to be tried again.
-        pc.Wait(TimeSpan.FromMinutes(6));
-    }
-
-    /// <summary>Locks a file or makes a folder read-only on the server now and then, and sometimes tells this computer.</summary>
-    private static void RestrictSome(Random random, Computer pc, List<string> story)
-    {
-        SortedDictionary<string, string?> all = pc.Server.Contents;
-
-        if (all.Count == 0 || random.Next(2) == 0)
-        {
-            return;
-        }
-
-        (string path, string? contents) = all.ElementAt(random.Next(all.Count));
-        (contents is null ? pc.Server.ReadOnly : pc.Server.Locked).Add(path);
-        bool isKnown = random.Next(2) == 0;
-        story.Add($"there: {path} may not be changed, {(isKnown ? "and this computer knows" : "but this computer does not know")}");
-
-        if (isKnown)
-        {
-            pc.Sync.Rules = new ChangeRules(
-                [.. pc.Server.Locked.Select(locked => new FileLock(locked, IsMine: false))],
-                [.. pc.Server.ReadOnly.Select(folder => new FolderRight(folder, CanWrite: false, IsPersonal: true))]);
-        }
     }
 }

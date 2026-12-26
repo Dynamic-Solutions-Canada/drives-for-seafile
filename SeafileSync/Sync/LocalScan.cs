@@ -41,10 +41,15 @@ internal sealed class LocalScan
     private readonly List<LocalNode> _nodes = [];
     private readonly List<SyncedItem> _missing = [];
     private readonly HashSet<long> _missingKeys = [];
+    private readonly IgnoreRules _ignored;
+    private readonly HashSet<string> _leftOut = new(StringComparer.OrdinalIgnoreCase);
 
-    private LocalScan(SyncedTree synced)
+    /// <summary>What <see cref="HasOwnAt"/> looks up. Made when it is first asked.</summary>
+    private HashSet<string>? _own;
+
+    private LocalScan(SyncedTree synced, IgnoreRules ignored)
     {
-        _synced = synced;
+        (_synced, _ignored) = (synced, ignored);
     }
 
     /// <summary>What was seen, each folder before what is in it.</summary>
@@ -65,9 +70,10 @@ internal sealed class LocalScan
     /// <param name="local">The folder on this computer.</param>
     /// <param name="synced">What both sides last agreed on.</param>
     /// <param name="folders">The folders in which something may have changed, or null for all of them.</param>
-    public static LocalScan Run(ILocalFolder local, SyncedTree synced, IReadOnlyCollection<string>? folders)
+    /// <param name="ignored">What to leave out of what is new. Nothing when null.</param>
+    public static LocalScan Run(ILocalFolder local, SyncedTree synced, IReadOnlyCollection<string>? folders, IgnoreRules? ignored = null)
     {
-        LocalScan scan = new(synced);
+        LocalScan scan = new(synced, ignored ?? IgnoreRules.None);
 
         if (!local.IsListed(string.Empty))
         {
@@ -80,7 +86,7 @@ internal sealed class LocalScan
         {
             // Something is gone from one folder. Before that counts as a deletion, every other folder has to be
             // looked at, because it may only have been moved there.
-            scan = new LocalScan(synced);
+            scan = new LocalScan(synced, scan._ignored);
             scan.Walk(local, null);
         }
 
@@ -115,6 +121,19 @@ internal sealed class LocalScan
 
     /// <summary>What was seen in a place, ignoring capital letters, or null.</summary>
     public LocalNode? FindAt(string path) => _nodes.Find(node => node.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether something was in a place when it was looked at that the server does not know there. Quick, for asking about
+    /// thousands of places.
+    /// </summary>
+    public bool HasOwnAt(string path)
+    {
+        _own ??= _nodes.Where(node => node.IsNew || node.IsMoved || node.Item.Kind == LocalKind.Link).Select(node => node.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return _own.Contains(path);
+    }
+
+    /// <summary>Whether what is in a place is left out, so that nothing else can be there.</summary>
+    public bool IsLeftOut(string path) => _leftOut.Contains(path);
 
     /// <summary>Notes that an item was moved after the scan.</summary>
     public void Moved(SyncedItem after)
@@ -170,6 +189,12 @@ internal sealed class LocalScan
                 }
                 else if (item.Kind == LocalKind.File ? !LocalNames.IsToBeSent(item.Name) : !LocalNames.IsUsable(item.Name))
                 {
+                    continue;
+                }
+                else if (item.Key is null && item.Kind != LocalKind.Link && _ignored.Matches(node.Path, node.IsFolder))
+                {
+                    // Something that was synced before carries a key, and goes on being synced.
+                    _leftOut.Add(node.Path);
                     continue;
                 }
                 else

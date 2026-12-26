@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using SeafileSync.Folders;
 using SeafileSync.Objects;
 using SeafileSync.Trees;
 
@@ -24,7 +25,7 @@ public sealed record MirrorState(string LibraryId, string FolderName, string? Ro
 public sealed class StateDatabase : IFolderStore, IDisposable
 {
     /// <summary>Raised with every change to the tables. A file from another version is started afresh.</summary>
-    private const int SchemaVersion = 4;
+    private const int SchemaVersion = 5;
 
     private const string Schema = """
         CREATE TABLE folder_records (id TEXT PRIMARY KEY, contents BLOB NOT NULL) WITHOUT ROWID;
@@ -56,6 +57,18 @@ public sealed class StateDatabase : IFolderStore, IDisposable
             key INTEGER NOT NULL,
             mark INTEGER NOT NULL,
             PRIMARY KEY (drive_key, library_id, mark, key)) WITHOUT ROWID;
+        CREATE TABLE local_items (
+            drive_key TEXT NOT NULL,
+            library_id TEXT NOT NULL,
+            key INTEGER NOT NULL,
+            is_folder INTEGER NOT NULL,
+            disk_id TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            written INTEGER NOT NULL,
+            changed INTEGER NOT NULL,
+            contents_id TEXT,
+            checksum TEXT,
+            PRIMARY KEY (drive_key, library_id, key)) WITHOUT ROWID;
         CREATE TABLE drive_folders (drive_key TEXT PRIMARY KEY, folder TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE library_tokens (library_id TEXT PRIMARY KEY, sealed_token BLOB NOT NULL) WITHOUT ROWID;
         """;
@@ -103,6 +116,9 @@ public sealed class StateDatabase : IFolderStore, IDisposable
 
     /// <summary>Opens what is remembered about one library in one drive.</summary>
     public SyncedTree OpenTree(string driveKey, string libraryId) => new(_file, driveKey, libraryId);
+
+    /// <summary>Opens what is remembered about the files of an ordinary folder.</summary>
+    internal LocalRecords OpenRecords(string driveKey, string libraryId) => new(_file, driveKey, libraryId);
 
     public byte[]? Find(string id) => _file.ReadOne("SELECT contents FROM folder_records WHERE id = $id", ("$id", id)) as byte[];
 
@@ -159,6 +175,9 @@ public sealed class StateDatabase : IFolderStore, IDisposable
         row => new MirrorState(row.GetString(0), row.GetString(1), row.IsDBNull(2) ? null : row.GetString(2)),
         ("$drive", driveKey));
 
+    /// <summary>Everything by which something is remembered as shown: the keys of drives, and those of synced folders.</summary>
+    public IReadOnlyList<string> GetMirrorKeys() => _file.Read("SELECT DISTINCT drive_key FROM mirrors ORDER BY drive_key", row => row.GetString(0));
+
     /// <summary>Remembers what a drive shows of a library.</summary>
     public void SaveMirror(string driveKey, MirrorState mirror) => _file.Execute(
         """
@@ -182,6 +201,7 @@ public sealed class StateDatabase : IFolderStore, IDisposable
         _file.Execute("DELETE FROM mirrors WHERE drive_key = $drive AND library_id = $library", ("$drive", driveKey), ("$library", libraryId));
         _file.Execute("DELETE FROM synced_items WHERE drive_key = $drive AND library_id = $library", ("$drive", driveKey), ("$library", libraryId));
         _file.Execute("DELETE FROM item_marks WHERE drive_key = $drive AND library_id = $library", ("$drive", driveKey), ("$library", libraryId));
+        _file.Execute("DELETE FROM local_items WHERE drive_key = $drive AND library_id = $library", ("$drive", driveKey), ("$library", libraryId));
     });
 
     /// <summary>Forgets everything a drive showed, for when its folder is made afresh.</summary>
@@ -190,6 +210,7 @@ public sealed class StateDatabase : IFolderStore, IDisposable
         _file.Execute("DELETE FROM mirrors WHERE drive_key = $drive", ("$drive", driveKey));
         _file.Execute("DELETE FROM synced_items WHERE drive_key = $drive", ("$drive", driveKey));
         _file.Execute("DELETE FROM item_marks WHERE drive_key = $drive", ("$drive", driveKey));
+        _file.Execute("DELETE FROM local_items WHERE drive_key = $drive", ("$drive", driveKey));
         _file.Execute("DELETE FROM drive_folders WHERE drive_key = $drive", ("$drive", driveKey));
     });
 

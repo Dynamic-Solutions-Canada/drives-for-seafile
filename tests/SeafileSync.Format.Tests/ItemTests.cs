@@ -20,6 +20,7 @@ internal static class ItemTests
         ("something that is no web address is never offered as a link", RefusesOddLinks),
         ("a file without a picture is not an error, a missing server is", TellsMissingPictures),
         ("pages of files with odd names have the right address", FindsPages),
+        ("folders on the server can be chosen from and made", ChoosesFolders),
     ];
 
     private static async Task FindsLinks()
@@ -53,6 +54,27 @@ internal static class ItemTests
                 $"POST /api/v2.1/share-links/ repo_id={Library}&path=%2Fa.txt",
                 $"POST /api/v2.1/share-links/ repo_id={Library}&path=%2FDocs%2F&password=p%26w&expire_days=7",
                 "DELETE /api/v2.1/share-links/a8933b/ ",
+            ],
+            asked,
+            "the requests");
+    }
+
+    private static async Task ChoosesFolders()
+    {
+        List<string> asked = [];
+        ItemClient client = Client(asked, _ => Text("""[{"type":"dir","name":"b"},{"type":"file","name":"x.txt"},{"type":"dir","name":"A & c"},{"type":"dir"}]"""));
+        Harness.Same(["A & c", "b"], await client.GetFoldersAsync(Library, string.Empty), "the folders in a library");
+        await client.GetFoldersAsync(Library, "Work/My & your");
+        Harness.Check(await client.IsTakenAsync(Library, "Work", "X.TXT"), "a file's name to be taken");
+        Harness.Check(!await client.IsTakenAsync(Library, "Work", "c"), "another name to be free");
+        await Client(asked, _ => Text("\"success\"")).CreateFolderAsync(Library, "Work/New one");
+        Harness.Same(
+            [
+                $"GET /api2/repos/{Library}/dir/?p=%2F&t=d ",
+                $"GET /api2/repos/{Library}/dir/?p=%2FWork%2FMy%20%26%20your&t=d ",
+                $"GET /api2/repos/{Library}/dir/?p=%2FWork ",
+                $"GET /api2/repos/{Library}/dir/?p=%2FWork ",
+                $"POST /api2/repos/{Library}/dir/?p=%2FWork%2FNew%20one operation=mkdir",
             ],
             asked,
             "the requests");

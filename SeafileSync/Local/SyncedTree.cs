@@ -129,6 +129,12 @@ public sealed class SyncedTree
         ("$library", _libraryId),
         ("$parent", parent));
 
+    /// <summary>How many files there are in the whole library, as far as it is known here.</summary>
+    public int CountFiles() => (int)(long)_file.ReadOne(
+        "SELECT COUNT(*) FROM synced_items WHERE drive_key = $drive AND library_id = $library AND is_folder = 0",
+        ("$drive", _driveKey),
+        ("$library", _libraryId))!;
+
     /// <summary>What is at a place in the library, or null when that is not known here.</summary>
     /// <param name="path">The place, with forward slashes.</param>
     public SyncedItem? FindAt(string path)

@@ -19,6 +19,9 @@ internal sealed record NewLibraryAnswer(string? RepoId);
 
 internal sealed record ShareLinkAnswer(string? Token, string? Link, string? Password, string? ExpireDate, bool IsExpired);
 
+/// <summary>A file or folder in a list of what is in a folder.</summary>
+internal sealed record ItemAnswer(string? Type, string? Name);
+
 internal sealed record LibraryAnswer
 {
     public string? Type { get; init; }
@@ -55,8 +58,10 @@ internal sealed record LibraryAnswer
 [JsonSerializable(typeof(DepartmentAnswer[]))]
 [JsonSerializable(typeof(LibraryAnswer[]))]
 [JsonSerializable(typeof(NewLibraryAnswer))]
+[JsonSerializable(typeof(ItemAnswer[]))]
 [JsonSerializable(typeof(ShareLinkAnswer))]
 [JsonSerializable(typeof(ShareLinkAnswer[]))]
 [JsonSerializable(typeof(RefusalAnswer))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(string))]
 internal sealed partial class WebJson : JsonSerializerContext;

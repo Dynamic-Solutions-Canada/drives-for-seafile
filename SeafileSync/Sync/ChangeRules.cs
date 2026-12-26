@@ -71,6 +71,30 @@ public sealed class ChangeRules
         ? new ChangeRules([.. Locks, new FileLock(refused, IsMine: false)], Rights)
         : new ChangeRules(Locks, [.. Rights.Where(right => right.Path != refused), new FolderRight(refused, CanWrite: false, IsPersonal: true)]);
 
+    /// <summary>The same rules as seen from one folder, with every path relative to that.</summary>
+    /// <param name="folder">The folder, with forward slashes. Empty for the whole library.</param>
+    public ChangeRules Within(string folder)
+    {
+        if (folder.Length == 0)
+        {
+            return this;
+        }
+
+        // The right that counts for the folder itself can be that of one further out, for the person and for their groups.
+        IEnumerable<FolderRight> around = new[] { (Rights: _personal, IsPersonal: true), (Rights: _groups, IsPersonal: false) }
+            .Select(kind => (CanWrite: NearestRight(kind.Rights, folder), kind.IsPersonal))
+            .Where(right => right.CanWrite is not null)
+            .Select(right => new FolderRight(string.Empty, right.CanWrite!.Value, right.IsPersonal));
+
+        return new ChangeRules(
+            [.. Locks.Where(file => IsIn(file.Path, folder)).Select(file => file with { Path = RelativeTo(folder, file.Path) })],
+            [.. around, .. Rights.Where(right => IsIn(right.Path, folder)).Select(right => right with { Path = RelativeTo(folder, right.Path) })]);
+    }
+
+    /// <summary>A path in the library as seen from one folder. Empty for that folder and for everything outside it.</summary>
+    public static string RelativeTo(string folder, string path) =>
+        folder.Length == 0 ? path : IsIn(path, folder) ? path[(folder.Length + 1)..] : string.Empty;
+
     /// <summary>Whether both hold the same back.</summary>
     public bool IsSameAs(ChangeRules other) => Locks.ToHashSet().SetEquals(other.Locks) && Rights.ToHashSet().SetEquals(other.Rights);
 

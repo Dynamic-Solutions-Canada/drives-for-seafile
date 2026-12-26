@@ -37,7 +37,8 @@ internal static partial class PauseTests
                 stopped++;
             }
 
-            Harness.Check(stopped > 3, $"to have stopped before several a {when}, not {stopped}");
+            // An ordinary file needs no mark that says it is on the server.
+            Harness.Check(stopped > (Computer.HasOrdinaryFolder ? 2 : 3), $"to have stopped before several a {when}, not {stopped}");
         }
     }
 

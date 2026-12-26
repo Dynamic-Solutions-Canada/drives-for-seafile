@@ -53,7 +53,11 @@ internal sealed class HeldChanges(ChangeRules rules, SyncedTree synced)
     /// Whether there is anything this app put here itself and does not know any more, because what it remembered was
     /// lost. Comparing it with the server changes nothing there, so that need not wait.
     /// </summary>
-    public bool HasForgotten(LocalScan scan) => scan.Nodes.Any(node => node.IsNew && node.Item.Key is not null && HoldsContents(node));
+    /// <param name="scan">What is here.</param>
+    /// <param name="isOrdinary">
+    /// Whether it is an ordinary folder. Its files can be the server's already, and nothing on them says so.
+    /// </param>
+    public bool HasForgotten(LocalScan scan, bool isOrdinary) => scan.Nodes.Any(node => node.IsNew && (isOrdinary || node.Item.Key is not null) && HoldsContents(node));
 
     private bool IsHeld(LocalNode node) => (node.IsMoved && HoldsMove(node)) || ((node.IsNew || node.IsChanged) && HoldsContents(node));
 

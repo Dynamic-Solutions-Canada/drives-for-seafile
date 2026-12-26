@@ -14,7 +14,7 @@ internal static class StopTests
         ("going on after any write to the state file failed loses nothing", () => StopEverywhereAsync((pc, stop) => pc.BeforeWrite = stop, isRestarted: false)),
         ("stopping before any change to the folder loses nothing", () => StopEverywhereAsync((pc, stop) => pc.Folder.BeforeChange = stop)),
         ("going on after any change to the folder failed loses nothing", () => StopEverywhereAsync((pc, stop) => pc.Folder.BeforeChange = stop, isRestarted: false)),
-        ("losing the connection at any request loses nothing", () => StopEverywhereAsync((pc, stop) => pc.Server.BeforeRequest = stop)),
+        ("losing the connection at any request loses nothing", () => StopEverywhereAsync((pc, stop) => pc.Server.BeforeRequest = stop is null ? null : () => Lose(stop))),
         ("someone else saving at any moment loses nothing", InterruptEverywhereAsync),
     ];
 
@@ -63,7 +63,9 @@ internal static class StopTests
             {
                 await pc.SyncAsync();
                 await pc.SyncAsync();
-                points = stopAt;
+
+                // A download that is stopped ends no round, so only not having come this far says that it is over.
+                points = passed <= stopAt ? stopAt : points;
             }
             catch (Exception e) when (e is StoppedException or SeafileException)
             {
@@ -80,6 +82,19 @@ internal static class StopTests
         }
 
         Harness.Check(points > 10, $"to have stopped at many points, not {points}");
+    }
+
+    /// <summary>Has a request fail the way it does when the connection is lost.</summary>
+    private static void Lose(Action stop)
+    {
+        try
+        {
+            stop();
+        }
+        catch (StoppedException e)
+        {
+            throw new HttpRequestException("lost", e);
+        }
     }
 
     /// <summary>At every request, somebody else adds a file and changes another one.</summary>
