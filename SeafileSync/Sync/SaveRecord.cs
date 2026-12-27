@@ -39,12 +39,15 @@ internal sealed record SaveRecord(string CommitId, string BaseId, IReadOnlyList<
     /// <param name="synced">What both sides agree on.</param>
     /// <param name="local">The folder on this computer.</param>
     /// <param name="cancellation">Stops any requests this needs.</param>
-    public static async Task FinishLastAsync(SyncClient client, Commit present, SyncedTree synced, ILocalFolder local, CancellationToken cancellation)
+    /// <returns>Whether a folder got another name here.</returns>
+    public static async Task<bool> FinishLastAsync(SyncClient client, Commit present, SyncedTree synced, ILocalFolder local, CancellationToken cancellation)
     {
         if (synced.PendingSave is not { } kept)
         {
-            return;
+            return false;
         }
+
+        bool renamedFolders = false;
 
         SaveRecord record = JsonSerializer.Deserialize(kept, SaveRecordJson.Default.SaveRecord)!;
 
@@ -60,18 +63,20 @@ internal sealed record SaveRecord(string CommitId, string BaseId, IReadOnlyList<
                 added.TryAdd(node.Path, node);
             }
 
-            record.WriteDown(synced, local, item => scan.Find(item.Item.Key)?.Path
+            renamedFolders = record.WriteDown(synced, local, item => scan.Find(item.Item.Key)?.Path
                 ?? (added.TryGetValue(item.Path, out LocalNode? node) && node.IsFolder == item.Item.IsFolder ? node.Path : null));
         }
 
         synced.PendingSave = null;
+        return renamedFolders;
     }
 
     /// <summary>Writes down that both sides now have all of this.</summary>
     /// <param name="synced">What both sides agree on.</param>
     /// <param name="local">The folder on this computer.</param>
     /// <param name="pathOf">Finds where an item is now. Null when it is gone, which the next scan then sees as a deletion.</param>
-    public void WriteDown(SyncedTree synced, ILocalFolder local, Func<AgreedItem, string?> pathOf)
+    /// <returns>Whether a folder got another name here.</returns>
+    public bool WriteDown(SyncedTree synced, ILocalFolder local, Func<AgreedItem, string?> pathOf)
     {
         List<(AgreedItem Agreed, string Path)> found = [.. Items.Select(agreed => (agreed, pathOf(agreed)!)).Where(item => item.Item2 is not null)];
 
@@ -92,6 +97,8 @@ internal sealed record SaveRecord(string CommitId, string BaseId, IReadOnlyList<
                 synced.Remove(gone.Key);
             }
 
+            synced.RemoveNamesakes([.. Items.Select(agreed => agreed.Item)]);
+
             // Only now, because a folder that was renamed is among the items itself, and saving it would undo this. Its ID
             // is from before anything left it. If someone else brings back that very state, it must not pass for the same.
             foreach (long folder in Items.SelectMany(agreed => new[] { agreed.FormerParent, agreed.Item.Parent }).Concat(Gone.Select(gone => gone.Parent)).Distinct())
@@ -102,27 +109,33 @@ internal sealed record SaveRecord(string CommitId, string BaseId, IReadOnlyList<
             synced.PendingSave = null;
         });
 
-        RenameCopies(found, local);
+        bool renamedFolders = RenameCopies(found, local);
         local.Finish([.. Items.Select(item => FolderOf(item.Path)).Distinct()]);
+        return renamedFolders;
     }
 
     /// <summary>
     /// Gives second copies the name they have on the server. One that is in use keeps its name for now, and the next
     /// round tries again.
     /// </summary>
-    private static void RenameCopies(IEnumerable<(AgreedItem Agreed, string Path)> items, ILocalFolder local)
+    /// <returns>Whether a folder was among them.</returns>
+    private static bool RenameCopies(IEnumerable<(AgreedItem Agreed, string Path)> items, ILocalFolder local)
     {
+        bool renamedFolders = false;
+
         // Backwards, because a folder comes before what is in it and renaming it would change those paths.
         foreach ((AgreedItem agreed, string path) in items.Reverse())
         {
             string name = NameOf(path);
 
             // Someone may have renamed it again since it was saved, and then that is what counts.
-            if (name != agreed.Item.Name && name == NameOf(agreed.Path))
+            if (name != agreed.Item.Name && name == NameOf(agreed.Path) && local.Move(path, LibraryTree.Join(FolderOf(path), agreed.Item.Name), agreed.Item))
             {
-                local.Move(path, LibraryTree.Join(FolderOf(path), agreed.Item.Name), agreed.Item);
+                renamedFolders |= agreed.Item.IsFolder;
             }
         }
+
+        return renamedFolders;
     }
 
     /// <summary>Looks back through the library's history for the save.</summary>

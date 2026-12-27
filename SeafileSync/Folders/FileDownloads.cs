@@ -42,7 +42,13 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
     /// </summary>
     private static readonly TimeSpan TellEvery = TimeSpan.FromSeconds(5);
 
-    /// <summary>How long a file is left alone that the server could not give although it could be reached.</summary>
+    /// <summary>
+    /// How often in a row a file fails before it is left alone. Once is nothing: its folder may have been renamed just then,
+    /// or a program may have looked at the download.
+    /// </summary>
+    private const int FailuresInRow = 2;
+
+    /// <summary>How long a file is left alone that failed that often although the server could be reached.</summary>
     private static readonly TimeSpan TryAgainAfter = TimeSpan.FromMinutes(10);
 
     private readonly Lock _lock = new();
@@ -54,15 +60,20 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
 
     private readonly Dictionary<string, ArrivedFile> _arrived = [];
     private readonly Dictionary<string, Partial> _partials = [];
-    private readonly Dictionary<string, long> _failed = [];
+
+    /// <summary>When a file failed last, by contents, and how many times in a row.</summary>
+    private readonly Dictionary<string, (long At, int Times)> _failed = [];
 
     private Task _work = Task.CompletedTask;
 
     /// <summary>The task itself ends a moment after this does.</summary>
     private bool _isWorking;
 
-    /// <summary>Whether a round ended meanwhile, which can want other files than those that are on their way.</summary>
-    private bool _isOutOfDate;
+    /// <summary>
+    /// Whether another round is due although nothing arrived. One ended meanwhile, which can want other files than those that
+    /// are on their way, or a file failed for the first time.
+    /// </summary>
+    private bool _needsRound;
 
     /// <summary>Stops the downloads that are going on, but none after them.</summary>
     private CancellationTokenSource? _workStop;
@@ -72,7 +83,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
 
     /// <summary>
     /// Raised, on any thread, when another round is due: files arrived that it can put in place, or the last one wanted
-    /// others than those that were on their way.
+    /// others than those that were on their way, or a file failed that is to be tried again at once.
     /// </summary>
     public event Action? Arrived;
 
@@ -101,7 +112,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
         {
             lock (_lock)
             {
-                return _failed.Keys.Count(_wanted.ContainsKey);
+                return _failed.Count(file => file.Value.Times >= FailuresInRow && _wanted.ContainsKey(file.Key));
             }
         }
     }
@@ -179,7 +190,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
 
             if (_isWorking)
             {
-                _isOutOfDate = true;
+                _needsRound = true;
                 return;
             }
 
@@ -190,7 +201,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
             {
                 _lastTold = clock.GetTimestamp();
                 CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-                (_isWorking, _isOutOfDate) = (true, false);
+                (_isWorking, _needsRound) = (true, false);
                 (_workStop, _work) = (stop, Task.Run(() => DownloadAsync(missing, stop)));
             }
         }
@@ -241,12 +252,12 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
 
     private bool IsLeftAlone(string contentsId)
     {
-        if (!_failed.TryGetValue(contentsId, out long at))
+        if (!_failed.TryGetValue(contentsId, out (long At, int Times) failed) || failed.Times < FailuresInRow)
         {
             return false;
         }
 
-        if (clock.GetElapsedTime(at) < TryAgainAfter)
+        if (clock.GetElapsedTime(failed.At) < TryAgainAfter)
         {
             return true;
         }
@@ -305,6 +316,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
                 _partials.Remove(file.Id, out Partial? done);
                 done?.Dispose();
                 _arrived[file.Id] = arrived;
+                _failed.Remove(file.Id);
             }
 
             Tell(isLast: false);
@@ -317,7 +329,12 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
                 // Someone may have taken away the folder it was to go into, and then nothing is wrong with the file.
                 if (HasFolder(path))
                 {
-                    _failed[file.Id] = clock.GetTimestamp();
+                    int times = _failed.GetValueOrDefault(file.Id).Times + 1;
+                    _failed[file.Id] = (clock.GetTimestamp(), times);
+
+                    // Each failure asks for one round. If it were due for as long as there are such files, rounds would follow
+                    // each other without a pause while the server is in trouble.
+                    _needsRound |= times < FailuresInRow;
                 }
 
                 if (_partials.Remove(file.Id, out Partial? partial))
@@ -466,13 +483,13 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
         }
     }
 
-    /// <summary>Says that something arrived, but not for each of a thousand small files.</summary>
+    /// <summary>Says that another round is due, but not for each of a thousand small files.</summary>
     private void Tell(bool isLast)
     {
         lock (_lock)
         {
             bool isDue = isLast
-                ? _arrived.Count > 0 || _isOutOfDate
+                ? _arrived.Count > 0 || _needsRound
                 : clock.GetElapsedTime(_lastTold) >= TellEvery;
 
             if (!isDue)

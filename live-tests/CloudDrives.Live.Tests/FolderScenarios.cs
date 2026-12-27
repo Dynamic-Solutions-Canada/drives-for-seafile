@@ -8,9 +8,6 @@ namespace CloudDrives.Tests;
 /// <summary>Syncs ordinary folders with the server the way a person's Documents are.</summary>
 internal sealed partial class FolderScenarios(TestServer administrator, TestServer person, HostControl host) : DriveUse(host)
 {
-    /// <summary>Long enough for a change to get across when nothing holds it back.</summary>
-    private static readonly TimeSpan WouldHaveArrived = TimeSpan.FromSeconds(8);
-
     /// <summary>Where the folders are that this test syncs, beside the drives.</summary>
     private static readonly string Around = TestFolder.Drives + " folders";
 
@@ -420,7 +417,7 @@ internal sealed partial class FolderScenarios(TestServer administrator, TestServ
         Same(["a.txt = a", "last.txt = last"], await FolderSettlesAsync("again", library, folder), "both sides");
 
         // Signing out takes every drive away, and leaves the folder as it is.
-        await Host.LeaveAsync(keepDownloaded: false);
+        await Host.LeaveAsync(DownloadedFiles.Delete);
         Same(["a.txt = a", "last.txt = last"], ReadAll(folder), "the folder after signing out");
         await Host.StartAsync();
         await UnpairAsync("again");

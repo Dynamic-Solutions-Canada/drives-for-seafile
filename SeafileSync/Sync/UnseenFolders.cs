@@ -1,3 +1,4 @@
+using SeafileSync.Http;
 using SeafileSync.Local;
 using SeafileSync.Objects;
 using SeafileSync.Trees;
@@ -42,12 +43,29 @@ internal static class UnseenFolders
         synced.Remove(item.Key);
     });
 
+    /// <summary>
+    /// Forgets that folders are being listed once they are, or once they are gone for good. An app that was stopped in
+    /// between could not do so itself.
+    /// </summary>
+    public static void ForgetListed(SyncedTree synced, LocalScan scan)
+    {
+        foreach (long key in synced.MarkedAs(ItemMark.BeingListed).Where(key => scan.Find(key) is { Item.IsListed: true } || synced.Find(key) is null))
+        {
+            synced.Unmark(key, ItemMark.BeingListed);
+        }
+    }
+
     /// <summary>Whether an item is a folder that was never listed here, or has one in it.</summary>
     private static async Task<bool> HasUnseenAsync(LibraryTree tree, SyncedTree synced, LocalScan scan, SyncedItem item, CancellationToken cancellation)
     {
         if (!item.IsFolder || scan.Find(item.Key) is not null)
         {
             return false;
+        }
+
+        if (synced.MarkedAs(ItemMark.BeingListed).Contains(item.Key))
+        {
+            return true;
         }
 
         IReadOnlyList<SyncedItem> children = synced.ChildrenOf(item.Key);
@@ -63,6 +81,22 @@ internal static class UnseenFolders
         // A listed folder can look empty too, when everything in it has a name that Windows cannot show.
         return children.Count == 0
             && item.Entry.Id is not (ObjectId.Empty or SyncedTree.Incomplete)
-            && (await tree.ViewAsync(item.Entry.Id, string.Empty, cancellation).ConfigureAwait(false)).Items.Count > 0;
+            && await HasItemsAsync(tree, item.Entry.Id, cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether a folder has anything in it that can be shown. A server clears out what no state of the library needs any
+    /// more, and then nobody can tell. Showing the folder again does no harm, and waiting for an answer would be for ever.
+    /// </summary>
+    private static async Task<bool> HasItemsAsync(LibraryTree tree, string id, CancellationToken cancellation)
+    {
+        try
+        {
+            return (await tree.ViewAsync(id, string.Empty, cancellation).ConfigureAwait(false)).Items.Count > 0;
+        }
+        catch (SeafileException e) when (e.Error is SeafileError.NotFound or SeafileError.ServerFault or SeafileError.UnexpectedAnswer)
+        {
+            return true;
+        }
     }
 }

@@ -338,38 +338,54 @@ internal sealed unsafe partial class WindowsDisk : IDisk
     /// </summary>
     public static string? RealPath(string folder)
     {
-        using SafeFileHandle handle = PInvoke.CreateFile(
-            Placeholders.LongPath(folder),
-            (uint)Looking,
-            FileHandles.ShareAll,
-            null,
-            FILE_CREATION_DISPOSITION.OPEN_EXISTING,
-            FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_BACKUP_SEMANTICS,
-            null);
-
+        using SafeFileHandle handle = OpenToLook(folder);
         return handle.IsInvalid ? null : RealPath(handle);
     }
+
+    /// <summary>
+    /// The same path as Windows names it in its questions about files that are online: from the root of the disk, without
+    /// saying which disk. A disk can be a folder of another one, and then its letter is no start of the path.
+    /// </summary>
+    public static string? PathOnDisk(string folder)
+    {
+        using SafeFileHandle handle = OpenToLook(folder);
+        return handle.IsInvalid ? null : FinalPath(handle, GETFINALPATHNAMEBYHANDLE_FLAGS.VOLUME_NAME_NONE);
+    }
+
+    private static SafeFileHandle OpenToLook(string folder) => PInvoke.CreateFile(
+        Placeholders.LongPath(folder),
+        (uint)Looking,
+        FileHandles.ShareAll,
+        null,
+        FILE_CREATION_DISPOSITION.OPEN_EXISTING,
+        FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_BACKUP_SEMANTICS,
+        null);
 
     /// <summary>The full path of an item that is open, or null when Windows does not say.</summary>
     public static string? RealPath(SafeFileHandle handle)
     {
-        const int longestPath = 32768;
         const string start = @"\\?\";
+
+        if (FinalPath(handle, GETFINALPATHNAMEBYHANDLE_FLAGS.VOLUME_NAME_DOS) is not { } real)
+        {
+            return null;
+        }
+
+        return real.StartsWith(start + @"UNC\", StringComparison.Ordinal) ? @"\\" + real[(start.Length + 4)..] : real[start.Length..];
+    }
+
+    private static string? FinalPath(SafeFileHandle handle, GETFINALPATHNAMEBYHANDLE_FLAGS form)
+    {
+        const int longestPath = 32768;
         char[] buffer = new char[longestPath];
         uint length;
 
         fixed (char* path = buffer)
         {
-            length = PInvoke.GetFinalPathNameByHandle((HANDLE)handle.DangerousGetHandle(), path, longestPath, GETFINALPATHNAMEBYHANDLE_FLAGS.FILE_NAME_NORMALIZED);
+            length = PInvoke.GetFinalPathNameByHandle((HANDLE)handle.DangerousGetHandle(), path, longestPath, GETFINALPATHNAMEBYHANDLE_FLAGS.FILE_NAME_NORMALIZED | form);
         }
 
-        if (length is 0 or >= longestPath)
-        {
-            return null;
-        }
-
-        string real = new(buffer, 0, (int)length);
-        return real.StartsWith(start + @"UNC\", StringComparison.Ordinal) ? @"\\" + real[(start.Length + 4)..] : real[start.Length..];
+        return length is 0 or >= longestPath ? null : new string(buffer, 0, (int)length);
     }
 
     /// <summary>Opens a file while making sure that no program has it open for writing, and keeps it so.</summary>

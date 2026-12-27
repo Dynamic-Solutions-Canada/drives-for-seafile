@@ -133,6 +133,15 @@ internal sealed class Computer : IDisposable
         set => _state.BeforeWrite = value;
     }
 
+    /// <summary>
+    /// Whether rounds look only where a test says that something changed, as in the app, where Windows says it. Otherwise
+    /// each looks everywhere.
+    /// </summary>
+    public bool LooksOnlyWhereNamed { get; set; }
+
+    /// <summary>Whether downloads run beside rounds, as they do for an ordinary folder.</summary>
+    public bool DownloadsBesideRounds => _real is not null;
+
     /// <summary>Lets time pass.</summary>
     public void Wait(TimeSpan time) => _clock.Now += time;
 
@@ -190,7 +199,7 @@ internal sealed class Computer : IDisposable
     /// <summary>One round, looking everywhere for changes, by someone who agrees to nothing.</summary>
     public async Task<SyncResult> SyncOnceAsync()
     {
-        Sync.Notice(null);
+        LookEverywhere();
         return _folderSync is null ? await Sync.RunAsync() : await _folderSync.RunAsync();
     }
 
@@ -200,7 +209,7 @@ internal sealed class Computer : IDisposable
     /// </summary>
     public async Task<SyncResult> SyncAsync()
     {
-        Sync.Notice(null);
+        LookEverywhere();
 
         if (_folderSync is null)
         {
@@ -322,6 +331,17 @@ internal sealed class Computer : IDisposable
             dates.Where(file => !LocalNames.IsDatedByReading(file.Key)).Select(file => $"{file.Key} {file.Value}"),
             dates.Where(file => !LocalNames.IsDatedByReading(file.Key)).Select(file => $"{file.Key} {Folder.DateOf(file.Key)}"),
             "the dates on the server and on this computer");
+    }
+
+    /// <summary>Tells the app the folder around something that changed here, which is all that Windows says.</summary>
+    public void NoticeAround(string path) => Sync.Notice(path.LastIndexOf('/') is >= 0 and int slash ? path[..slash] : string.Empty);
+
+    private void LookEverywhere()
+    {
+        if (!LooksOnlyWhereNamed)
+        {
+            Sync.Notice(null);
+        }
     }
 
     private void Start()

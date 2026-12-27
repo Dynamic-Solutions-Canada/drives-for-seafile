@@ -27,6 +27,9 @@ public enum UnsentReason
     /// <summary>Someone else has it locked, or it is in a folder that may only be read.</summary>
     NotAllowed,
 
+    /// <summary>It was given a name that not every computer can show, so the server keeps the old one.</summary>
+    UnusableName,
+
     /// <summary>It does not fit on the server.</summary>
     NoSpace,
 

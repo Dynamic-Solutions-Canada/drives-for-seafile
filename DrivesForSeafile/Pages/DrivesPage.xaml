@@ -22,6 +22,9 @@
                 </InfoBar.ActionButton>
             </InfoBar>
 
+            <!-- Shown while an account can't be opened on this PC -->
+            <InfoBar x:Name="UnopenedBar" Severity="Warning" IsClosable="False" IsOpen="False" Visibility="Collapsed" Margin="0,0,0,8" AutomationProperties.AutomationId="UnopenedBar" />
+
             <!-- One section per account, built in code: what it holds comes from the server -->
             <StackPanel x:Name="AccountsPanel" />
 

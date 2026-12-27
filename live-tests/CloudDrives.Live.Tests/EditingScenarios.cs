@@ -319,12 +319,4 @@ internal sealed class EditingScenarios(TestServer person, HostControl host) : Dr
         Equal("file", File.ReadAllText(Path.Combine(folder, "file.txt")), "its contents");
         Check((await person.ListLibrariesAsync()).Contains(library), "the library is still on the server");
     }
-
-    /// <summary>Every file in this person's recycle bin, without the notes Windows keeps on where each came from.</summary>
-    private static string[] RecycledFiles()
-    {
-        string own = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
-        EnumerationOptions everything = new() { RecurseSubdirectories = true, AttributesToSkip = 0 };
-        return [.. Directory.EnumerateFiles($@"C:\$Recycle.Bin\{own}", "*.txt", everything).Where(path => !Path.GetFileName(path).StartsWith("$I", StringComparison.Ordinal))];
-    }
 }

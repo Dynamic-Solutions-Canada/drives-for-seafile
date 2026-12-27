@@ -58,6 +58,9 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
     /// </summary>
     public IReadOnlyDictionary<string, UnsentReason> Reasons => _reasons;
 
+    /// <summary>Forgets how sending went, so that every file counts as one that merely has its turn later.</summary>
+    public void Forget() => _reasons = [];
+
     /// <summary>Sends files, up to as much as one round may save.</summary>
     /// <param name="files">The files with contents that the server may not have.</param>
     /// <param name="rootId">The library's top folder in the state the server is in.</param>

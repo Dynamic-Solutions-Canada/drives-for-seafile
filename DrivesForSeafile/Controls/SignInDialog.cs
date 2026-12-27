@@ -26,6 +26,9 @@ internal sealed class SignInDialog
     private readonly InfoBar _message = new() { IsClosable = false, IsOpen = false };
     private readonly ProgressBar _progress = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed };
 
+    /// <summary>Stops a sign-in that is still going on when the dialog goes away, so that no account appears afterwards.</summary>
+    private readonly CancellationTokenSource _cancellation = new();
+
     /// <summary>What the person most likely has to change after a failure. Gets the focus then.</summary>
     private Control _toCorrect;
 
@@ -62,6 +65,7 @@ internal sealed class SignInDialog
             Content = new StackPanel { Width = 380, Spacing = 12, Children = { _message, _server, _user, _password, _code, _suffix, _progress } },
         };
         _dialog.PrimaryButtonClick += OnSignIn;
+        _dialog.CloseButtonClick += (_, _) => _cancellation.Cancel();
     }
 
     public static Task AddAccountAsync(Window window, AccountService accounts) => ShowAsync(window, accounts, null);
@@ -76,7 +80,12 @@ internal sealed class SignInDialog
         }
 
         SignInDialog signIn = new(root, accounts, existing);
-        void OnWindowClosed(object sender, WindowEventArgs args) => signIn._dialog.Hide();
+        void OnWindowClosed(object sender, WindowEventArgs args)
+        {
+            signIn._cancellation.Cancel();
+            signIn._dialog.Hide();
+        }
+
         window.Closed += OnWindowClosed;
         _isOpen = true;
 
@@ -86,6 +95,7 @@ internal sealed class SignInDialog
         }
         finally
         {
+            signIn._cancellation.Cancel();
             _isOpen = false;
             window.Closed -= OnWindowClosed;
         }
@@ -143,16 +153,25 @@ internal sealed class SignInDialog
             {
                 string suffix = _suffix.Text.Trim();
 
-                if (!await _accounts.AddAsync(server, _user.Text.Trim(), _password.Password, code, suffix.Length > 0 ? suffix : server.Host))
+                switch (await _accounts.AddAsync(server, _user.Text.Trim(), _password.Password, code, suffix.Length > 0 ? suffix : server.Host, _cancellation.Token))
                 {
-                    return ShowListed();
+                    case AddedAccount.Listed:
+                        return ShowListed();
+                    case AddedAccount.NotSaved:
+                        Show(InfoBarSeverity.Error, UiText.Get("sign-in.not-saved"));
+                        return false;
                 }
             }
             else
             {
-                await _accounts.SignInAgainAsync(_existing, _password.Password, code);
+                await _accounts.SignInAgainAsync(_existing, _password.Password, code, _cancellation.Token);
             }
 
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            // The person closed the dialog, so there is nothing to keep it open for.
             return true;
         }
         catch (SeafileException e)

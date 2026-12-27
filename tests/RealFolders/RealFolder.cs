@@ -24,6 +24,8 @@ public sealed class RealFolder : ITestFolder, IPrograms, IDisposable
     /// <summary>The disk as the app sees it.</summary>
     public IDisk Disk { get; }
 
+    public Lock AtOnce { get; } = new();
+
     /// <summary>Finds the key an item is known by.</summary>
     public Func<string, long>? FindKey { get; set; }
 

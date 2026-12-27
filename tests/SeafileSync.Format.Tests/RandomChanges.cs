@@ -11,7 +11,10 @@ internal sealed class RandomChanges(Random random, Computer pc)
     private readonly HashSet<string> _replacedHere = [];
     private readonly HashSet<string> _replacedThere = [];
 
-    /// <summary>What got another date here. That is a change too, and a change counts for more than a deletion.</summary>
+    /// <summary>
+    /// What got another date here. That is a change too, and a change counts for more than a deletion. So can other capitals,
+    /// also when they are the old ones again: a file that is open just then cannot be compared, and stays.
+    /// </summary>
     private readonly HashSet<string> _redated = [];
 
     /// <summary>A folder that is away for a while: its name when it comes back, and what brings it back.</summary>
@@ -42,6 +45,18 @@ internal sealed class RandomChanges(Random random, Computer pc)
             ChangeHere();
         }
 
+        ChangeThereSometimes();
+    }
+
+    /// <summary>Makes a few changes on the server only.</summary>
+    public void MakeSomeThere()
+    {
+        Story.Add("--- changes there");
+        ChangeThereSometimes();
+    }
+
+    private void ChangeThereSometimes()
+    {
         for (int i = random.Next(4); i > 0; i--)
         {
             pc.Server.Edit(ChangeThere);
@@ -124,6 +139,15 @@ internal sealed class RandomChanges(Random random, Computer pc)
 
     private void ChangeHere()
     {
+        foreach (string path in MakeChangeHere())
+        {
+            pc.NoticeAround(path);
+        }
+    }
+
+    /// <returns>The paths that Windows would name: what changed, and where something came from and went.</returns>
+    private string[] MakeChangeHere()
+    {
         string[] files = [.. pc.Folder.Files.Keys.Order(StringComparer.Ordinal)];
         string[] folders = [.. pc.Folder.Folders.Order(StringComparer.Ordinal)];
 
@@ -133,61 +157,59 @@ internal sealed class RandomChanges(Random random, Computer pc)
         switch (random.Next(10))
         {
             case 0 or 1 when files.Length > 0:
-                Do("here: write", Pick(files), path =>
+                return Do("here: write", Pick(files), path =>
                 {
                     NoteGoneHere(path);
                     pc.Folder.Write(path, NewContents());
                 });
-                break;
             case 2 when files.Length > 0:
-                Do("here: replace", Pick(files), path =>
+                return Do("here: replace", Pick(files), path =>
                 {
                     NoteGoneHere(path);
                     pc.Folder.Replace(path, NewContents());
                 });
-                break;
             case 3 when !pc.Folder.Exists(target):
-                Do("here: add", target, path => pc.Folder.Write(path, NewContents()));
-                break;
+                return Do("here: add", target, path => pc.Folder.Write(path, NewContents()));
             case 4 when !pc.Folder.Exists(target):
-                Do("here: add folder", target, pc.Folder.MakeFolder);
-                break;
+                return Do("here: add folder", target, pc.Folder.MakeFolder);
             case 5 when files.Length > 0:
-                Do("here: delete", Pick(files), path =>
+                return Do("here: delete", Pick(files), path =>
                 {
                     NoteGoneHere(path);
                     pc.Folder.Delete(path);
                 });
-                break;
             case 6 when folders.Length > 0 && random.Next(2) == 0:
-                Do("here: delete folder", Pick(folders), path =>
+                return Do("here: delete folder", Pick(folders), path =>
                 {
                     NoteGoneHere(path);
                     pc.Folder.Delete(path);
                 });
-                break;
             case 7 when files.Length + folders.Length > 0:
                 string from = PickToMove(files, folders);
 
                 if (!pc.Folder.Exists(target) && !IsAtOrIn(target, from))
                 {
-                    Do($"here: move to {target} from", from, path => pc.Folder.MoveTo(path, target));
+                    return [.. Do($"here: move to {target} from", from, path => pc.Folder.MoveTo(path, target)), target];
                 }
 
                 break;
             case 8 when files.Length + folders.Length > 0:
-                Do("here: other capitals for", PickToMove(files, folders), path => pc.Folder.MoveTo(path, WithOtherCapitals(path)));
-                break;
+                return Do("here: other capitals for", PickToMove(files, folders), path =>
+                {
+                    _redated.UnionWith(ContentsHere(path));
+                    pc.Folder.MoveTo(path, WithOtherCapitals(path));
+                });
             case 9 when files.Length > 0:
-                Do("here: other date for", Pick(files), path =>
+                return Do("here: other date for", Pick(files), path =>
                 {
                     _redated.UnionWith(ContentsHere(path));
                     pc.Folder.SetDate(path, 1_500_000_000 + random.Next(1_000_000));
                 });
-                break;
             default:
                 break;
         }
+
+        return [];
     }
 
     private void ChangeThere(SortedDictionary<string, string?> all)
@@ -319,10 +341,12 @@ internal sealed class RandomChanges(Random random, Computer pc)
         return path[..start] + (other == name ? name.ToLowerInvariant() : other);
     }
 
-    private void Do(string what, string path, Action<string> change)
+    /// <returns>The path, as the only one that changed.</returns>
+    private string[] Do(string what, string path, Action<string> change)
     {
         Story.Add($"{what} {path}");
         change(path);
+        return [path];
     }
 
     private static string Join(string folder, string name) => folder.Length == 0 ? name : $"{folder}/{name}";

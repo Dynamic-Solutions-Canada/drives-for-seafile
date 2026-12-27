@@ -38,6 +38,22 @@ internal static class FolderProtection
         OwnRules(new DirectoryInfo(folder).GetAccessControl()).Any(rule =>
             rule.AccessControlType == AccessControlType.Deny && (rule.FileSystemRights & ~FileSystemRights.Synchronize) == Changes);
 
+    /// <summary>
+    /// Whether nothing may be made in a folder, by a rule on it or on a folder around it. A rule that allows it again, nearer to
+    /// the folder, counts for more.
+    /// </summary>
+    public static bool RefusesNewIn(string folder)
+    {
+        SecurityIdentifier user = CurrentUser();
+
+        // Windows gives them in the order in which it applies them.
+        return new DirectoryInfo(folder).GetAccessControl()
+            .GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+            .OfType<FileSystemAccessRule>()
+            .FirstOrDefault(rule => rule.IdentityReference.Equals(user) && (rule.FileSystemRights & FileSystemRights.CreateDirectories) != 0)
+            ?.AccessControlType == AccessControlType.Deny;
+    }
+
     /// <summary>Takes this app's rule off a folder.</summary>
     public static void Clear(string folder)
     {

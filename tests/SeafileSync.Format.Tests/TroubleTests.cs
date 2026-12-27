@@ -51,6 +51,7 @@ internal static class TroubleTests
         ("a large file that another program sent is recognised as the same", RecognisesContentsCutElsewhere),
         ("a folder that was half removed here and comes back on the server is whole again", RefillsHalfRemovedFolder),
         ("stopping while a folder is removed here, which then comes back, leaves nothing out", RefillsAfterStop),
+        ("a folder brought back gets the file again that had moved out of it when the app stopped", RefillsAfterMoveAndStop),
     ];
 
     /// <summary>As when a folder that the official program synced before is synced by this one.</summary>
@@ -969,6 +970,43 @@ internal static class TroubleTests
             putBack();
             await pc.SyncUntilCompleteAsync([]);
             await pc.CheckSameAsync();
+        }
+    }
+
+    /// <summary>
+    /// The server has one of the files in another folder by now, so here it moves there before its old folder is removed. The
+    /// app stops at each change it makes, and then the old folder comes back exactly as it was.
+    /// </summary>
+    private static async Task RefillsAfterMoveAndStop()
+    {
+        for (int changes = 0; changes < 6; changes++)
+        {
+            using Computer pc = await WithFilesAsync(("Plans/Deep/a.txt", "a"), ("Plans/b.txt", "b"), ("Other/c.txt", "c"), ("Another.txt", "d"));
+            await pc.SyncUntilCompleteAsync([]);
+
+            // Removing the other file comes between the move and the removal of the folder.
+            pc.Server.Edit(all =>
+            {
+                all["Other/a.txt"] = "a";
+                all.Remove("Another.txt");
+            });
+            Action putBack = pc.Server.TakeAway("Plans");
+            pc.Folder.StopAfterChanges = changes;
+
+            try
+            {
+                await pc.SyncAsync();
+            }
+            catch (StoppedException)
+            {
+                pc.Restart();
+            }
+
+            pc.Folder.StopAfterChanges = null;
+            putBack();
+            await pc.SyncUntilCompleteAsync([]);
+            await pc.CheckSameAsync();
+            Harness.Equal(2, pc.Server.Contents.Values.Count(contents => contents == "a"), $"places with the file, stopped after {changes} changes");
         }
     }
 

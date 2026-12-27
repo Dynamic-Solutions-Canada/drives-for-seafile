@@ -17,6 +17,14 @@ internal static class RandomTests
         ("random changes at every moment of a round lose nothing", SurvivesChangesAnytime),
     ];
 
+    /// <summary>The same for an ordinary folder on this machine's disk, which someone can use while rounds go on.</summary>
+    public static readonly (string, Func<Task>)[] OfFolders =
+    [
+        ("someone who works on while rounds and downloads go on loses nothing", SurvivesWorkBeside),
+    ];
+
+    private static Task SurvivesWorkBeside() => RunRandomAsync(3, WorkBesideAsync);
+
     private static Task SurvivesRandomChanges() => RunRandomAsync(0, (random, pc, changes) => RunRandomLibraryAsync(random, pc, changes, withTrouble: false));
 
     private static Task SurvivesTrouble() => RunRandomAsync(1, (random, pc, changes) => RunRandomLibraryAsync(random, pc, changes, withTrouble: true));
@@ -37,8 +45,11 @@ internal static class RandomTests
 
         await Parallel.ForEachAsync(Enumerable.Range(first, count), async (library, _) =>
         {
-            Random random = new((library * 3) + kind);
-            using Computer pc = new();
+            Random random = new((library * 4) + kind);
+
+            // In the app, a round looks only where Windows says that something changed. Half of the searches do the same, and
+            // the others look everywhere, as after a start.
+            using Computer pc = new() { LooksOnlyWhereNamed = library % 2 == 0 };
             RandomChanges changes = new(random, pc);
 
             try
@@ -66,27 +77,45 @@ internal static class RandomTests
     {
         changes.Start();
         await pc.OpenAllAsync();
+
+        // Two at once would each overwrite what the other just wrote, and it would look as if the app had lost it.
+        Lock oneAtATime = new();
         bool isBusy = false;
         pc.Folder.ChangesAnytime = true;
 
-        void MaybeChange()
+        void MaybeChange(Action change)
         {
-            // Changing something looks at the server, which must not start this again.
-            if (!isBusy && random.Next(12) == 0)
+            lock (oneAtATime)
             {
-                isBusy = true;
-                changes.MakeSome();
-                isBusy = false;
+                // Changing something looks at the server, which must not start this again.
+                if (!isBusy && random.Next(12) == 0)
+                {
+                    isBusy = true;
+                    change();
+                    isBusy = false;
+                }
             }
         }
+
+        void ChangeBoth() => MaybeChange(changes.MakeSome);
+
+        // While a download asks for something, a round can put files in place. Nobody could then say what a deletion here took away.
+        void ChangeServer() => MaybeChange(changes.MakeSomeThere);
 
         for (int round = 0; round < 8; round++)
         {
             await pc.OpenAllAsync();
-            changes.MakeSome();
-            pc.Server.BeforeRequest = MaybeChange;
-            pc.Folder.BeforeChange = random.Next(3) == 0 ? MaybeChange : null;
-            pc.Folder.WhileReading = random.Next(3) == 0 ? MaybeChange : null;
+
+            lock (oneAtATime)
+            {
+                // A download of the last round may still be asking for something.
+                changes.MakeSome();
+            }
+
+            pc.Server.BeforeRequest = ChangeBoth;
+            pc.Server.BeforeContents = pc.DownloadsBesideRounds ? ChangeServer : null;
+            pc.Folder.BeforeChange = random.Next(3) == 0 ? ChangeBoth : null;
+            pc.Folder.WhileReading = random.Next(3) == 0 ? ChangeBoth : null;
             pc.Folder.StopAfterChanges = random.Next(5) == 0 ? random.Next(6) : null;
             pc.Server.LoseNextAnswer = random.Next(5) == 0;
 
@@ -97,22 +126,91 @@ internal static class RandomTests
             catch (Exception e) when (e is StoppedException or SeafileException or IOException)
             {
                 changes.Story.Add($"sync: failed, {e.GetType().Name}");
-                pc.Restart();
 
-                if (changes.IsSomethingAway && random.Next(2) == 0)
+                // The app goes on after a request that failed, or was ended just then.
+                if (e is not SeafileException || random.Next(2) == 0)
                 {
-                    // What was only half removed here is wanted again.
-                    changes.PutBack();
+                    pc.Restart();
+                }
+
+                lock (oneAtATime)
+                {
+                    if (changes.IsSomethingAway && random.Next(2) == 0)
+                    {
+                        // What was only half removed here is wanted again.
+                        changes.PutBack();
+                    }
                 }
             }
 
-            pc.Server.BeforeRequest = null;
+            lock (oneAtATime)
+            {
+                // A download can go on after the round.
+                (pc.Server.BeforeRequest, pc.Server.BeforeContents) = (null, null);
+            }
+
             (pc.Folder.BeforeChange, pc.Folder.WhileReading, pc.Folder.StopAfterChanges, pc.Server.LoseNextAnswer) = (null, null, null, false);
             pc.Describe(changes.Story);
         }
 
         await pc.SyncUntilCompleteAsync(changes.Story);
         await pc.CheckSameAsync();
+        CheckNothingIsLost(pc, changes);
+    }
+
+    /// <summary>
+    /// Has a person change files, and others change the library, on a thread of their own while round follows round. No moment
+    /// is chosen here, so that also those come up that nobody thought of making a moment for.
+    /// </summary>
+    private static async Task WorkBesideAsync(Random random, Computer pc, RandomChanges changes)
+    {
+        const int times = 40;
+        const int longestPause = 4;
+        changes.Start();
+        await pc.OpenAllAsync();
+
+        Task person = Task.Run(async () =>
+        {
+            for (int i = 0; i < times; i++)
+            {
+                try
+                {
+                    lock (pc.Real.AtOnce)
+                    {
+                        pc.Server.DoAtOnce(changes.MakeSome);
+                    }
+                }
+                catch (Exception e) when (OperatingSystem.IsWindows() && e is IOException or UnauthorizedAccessException)
+                {
+                    // Windows lets nobody rename a folder while a download is being written into it. People go on with
+                    // something else then. Part of a folder can be deleted by now, which Windows would tell the app.
+                    pc.Sync.Notice(null);
+                }
+
+                await Task.Delay(random.Next(longestPause));
+            }
+        });
+
+        while (!person.IsCompleted)
+        {
+            try
+            {
+                await pc.SyncOnceAsync();
+            }
+            catch (IOException)
+            {
+                // Something went away while it was looked at. The app tries again too.
+            }
+        }
+
+        await person;
+        await pc.SyncUntilCompleteAsync(changes.Story);
+        await pc.CheckSameAsync();
+        CheckNothingIsLost(pc, changes);
+    }
+
+    private static void CheckNothingIsLost(Computer pc, RandomChanges changes)
+    {
         HashSet<string> left = [.. pc.Server.Contents.Values.OfType<string>()];
         Harness.Same([], changes.EverythingStillWanted().Where(contents => !left.Contains(contents)), "contents that were lost");
     }

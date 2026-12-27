@@ -8,9 +8,10 @@ namespace CloudDrives.Tests;
 /// <param name="person">Whose drives it shows.</param>
 internal sealed class HostControl(TestServer person) : IAsyncDisposable
 {
-    public async Task StartAsync()
+    /// <param name="place">Where drives are made that are not there yet, instead of the usual folder.</param>
+    public async Task StartAsync(string? place = null)
     {
-        await File.WriteAllLinesAsync(TestFolder.SignIn, [person.Address.ToString(), person.User, person.Password, TestFolder.Drives]);
+        await File.WriteAllLinesAsync(TestFolder.SignIn, [person.Address.ToString(), person.User, person.Password, place ?? TestFolder.Drives]);
         Directory.CreateDirectory(TestFolder.Drives);
         string app = Environment.GetEnvironmentVariable("CLOUD_DRIVES_TEST_APP") ?? throw new InvalidOperationException("CLOUD_DRIVES_TEST_APP is not set.");
         Process.Start("explorer.exe", $@"shell:AppsFolder\{app}")!.Dispose();
@@ -53,10 +54,10 @@ internal sealed class HostControl(TestServer person) : IAsyncDisposable
     }
 
     /// <summary>Takes all drives away, as signing out does, and waits until the program is gone.</summary>
-    /// <param name="keepDownloaded">Whether files that were downloaded stay.</param>
-    public async Task LeaveAsync(bool keepDownloaded)
+    /// <param name="downloaded">What happens to files that were downloaded.</param>
+    public async Task LeaveAsync(DownloadedFiles downloaded)
     {
-        await SendAsync(keepDownloaded ? "leave keep" : "leave remove");
+        await SendAsync($"leave {downloaded}");
         await WaitUntilGoneAsync();
     }
 

@@ -10,14 +10,18 @@ public static class FolderNames
     /// server, so a second library with the same name never moves the first one's folder.
     /// </summary>
     /// <param name="libraries">The drive's libraries.</param>
-    /// <param name="previous">The folder names in use now, by library ID.</param>
+    /// <param name="previous">
+    /// The folder names in use now, by library ID. Those of libraries that are not in the drive stay theirs: files in there
+    /// that were never sent belong to that library, and not to a new one of the same name.
+    /// </param>
     /// <returns>Folder names by library ID.</returns>
     public static IReadOnlyDictionary<string, string> Assign(
         IReadOnlyCollection<Library> libraries,
         IReadOnlyDictionary<string, string> previous)
     {
         Dictionary<string, string> assigned = [];
-        HashSet<string> taken = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> shown = [.. libraries.Select(library => library.Id)];
+        HashSet<string> taken = new(previous.Where(folder => !shown.Contains(folder.Key)).Select(folder => folder.Value), StringComparer.OrdinalIgnoreCase);
 
         // Names that still fit come first, so that newcomers have to work around them and not the other way round.
         foreach (Library library in libraries)

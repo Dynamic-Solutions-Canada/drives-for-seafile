@@ -3,6 +3,7 @@ using DrivesForSeafile.Classes;
 using DrivesForSeafile.Services;
 using DrivesForSeafile.Windows;
 using Microsoft.UI.Xaml;
+using SeafileSync.Contents;
 using WinUIAppKit;
 using WinUIAppKit.Hosting;
 using WinUIAppKit.Localization;
@@ -30,6 +31,7 @@ public sealed partial class MainWindow : Window
 
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
+    private readonly CancellationTokenSource _exiting = new();
     private readonly HostWindow _host;
     private readonly TrayIcon _tray;
     private readonly DrivesFlyout _flyout;
@@ -69,6 +71,7 @@ public sealed partial class MainWindow : Window
         ExplorerParts explorer = ExplorerCommands.Start(Accounts, DispatcherQueue);
 
         // These run in order when the person picks Exit, and when Windows shuts down or closes the app for an update.
+        _host.AddExitStep("stop looking after the memory", _exiting.Cancel);
         _host.AddExitStep("save settings", SettingsManager.Save);
         _host.AddExitStep("leave Explorer", explorer.Dispose);
         _host.AddExitStep("disconnect the drives", Accounts.Stop);
@@ -82,6 +85,7 @@ public sealed partial class MainWindow : Window
         Startup.RemoveUnpackagedEntries();
         Logger.Info("Started v{Version}, packaged={Packaged}", AppEnvironment.Version, AppEnvironment.IsPackaged);
         Accounts.Start();
+        _ = QuietMemory.WatchAsync(_exiting.Token);
         UpdateTrayIcon();
         ShowFirstWindow();
     }

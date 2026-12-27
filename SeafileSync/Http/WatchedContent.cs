@@ -31,7 +31,9 @@ internal sealed class WatchedContent : HttpContent
 
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
     {
-        using Stream contents = await _body.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        // The same stream each time, so it stays open: a proxy that asks who is there has all of it sent again.
+        Stream contents = await _body.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        contents.Position = 0;
         byte[] part = new byte[PartLength];
 
         while (await contents.ReadAsync(part, cancellationToken).ConfigureAwait(false) is > 0 and int length)

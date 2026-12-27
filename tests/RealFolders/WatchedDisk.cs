@@ -48,21 +48,33 @@ public sealed class WatchedDisk(IDisk disk, IPrograms programs) : IDisk
     public DiskItem? MakeFolder(string path)
     {
         programs.OnChange(path);
-        return programs.Refuses(path) ? null : disk.MakeFolder(path);
+
+        lock (programs.AtOnce)
+        {
+            return programs.Refuses(path) ? null : disk.MakeFolder(path);
+        }
     }
 
     public DiskItem Move(string from, string to)
     {
         programs.OnChange(from);
         ThrowIf(programs.IsInUse(from) || programs.KeepsName(from), from);
-        return disk.Move(from, to);
+
+        lock (programs.AtOnce)
+        {
+            return disk.Move(from, to);
+        }
     }
 
     public bool Put(string download, string path, DiskItem? replaced)
     {
         programs.OnChange(path);
         ThrowIf(programs.IsInUse(path), path);
-        return !programs.Refuses(path) && disk.Put(download, path, replaced);
+
+        lock (programs.AtOnce)
+        {
+            return !programs.Refuses(path) && disk.Put(download, path, replaced);
+        }
     }
 
     public bool Delete(string path, DiskItem item)
@@ -73,13 +85,20 @@ public sealed class WatchedDisk(IDisk disk, IPrograms programs) : IDisk
             ThrowIf(programs.IsInUse(path), path);
         }
 
-        return disk.Delete(path, item);
+        lock (programs.AtOnce)
+        {
+            return disk.Delete(path, item);
+        }
     }
 
     public DiskItem? SetDate(string path, DiskItem item, long modified)
     {
         ThrowIf(programs.IsInUse(path), path);
-        return disk.SetDate(path, item, modified);
+
+        lock (programs.AtOnce)
+        {
+            return disk.SetDate(path, item, modified);
+        }
     }
 
     /// <inheritdoc/>

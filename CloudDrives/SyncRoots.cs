@@ -95,8 +95,10 @@ internal static class SyncRoots
             IconResource = icon,
             Version = "1.0",
             ProviderId = ProviderId,
-            // Programs get the part of a file they ask for as soon as it is here, so a video starts playing at once.
-            HydrationPolicy = StorageProviderHydrationPolicy.Progressive,
+            // A program that opens a file waits until all of it is here. With "Progressive" it would get each part as soon as that
+            // arrives, but Windows then says now and then that the file ends where the next part is still on its way. A program
+            // that believes this and saves the file cuts it short. The cost: a video starts once it is downloaded.
+            HydrationPolicy = StorageProviderHydrationPolicy.Full,
             // Windows may free up space from files that have not been used for a while.
             HydrationPolicyModifier = StorageProviderHydrationPolicyModifier.AutoDehydrationAllowed,
             // A folder's contents are asked for when it is first opened, so a large library appears at once.

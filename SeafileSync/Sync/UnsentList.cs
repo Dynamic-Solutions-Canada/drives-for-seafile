@@ -27,7 +27,7 @@ internal static class UnsentList
             }
             else if (node.IsMoved)
             {
-                items.Add(new UnsentItem(node.Path, node.IsFolder, UnsentChange.Moved, held.HoldsMove(node) ? UnsentReason.NotAllowed : UnsentReason.InLine));
+                items.Add(new UnsentItem(node.Path, node.IsFolder, UnsentChange.Moved, ReasonFor(node, held)));
             }
         }
 
@@ -40,4 +40,10 @@ internal static class UnsentList
         items.AddRange(scan.Unreadable.Select(folder => new UnsentItem(folder, IsFolder: true, UnsentChange.Unknown, UnsentReason.Unreadable)));
         return [.. items.OrderBy(item => item.Path, StringComparer.CurrentCultureIgnoreCase)];
     }
+
+    /// <summary>Why a move waits.</summary>
+    private static UnsentReason ReasonFor(LocalNode moved, HeldChanges held) =>
+        HeldChanges.HasUnusableName(moved) ? UnsentReason.UnusableName
+        : held.HoldsMove(moved) ? UnsentReason.NotAllowed
+        : UnsentReason.InLine;
 }

@@ -56,7 +56,10 @@ public sealed partial class DrivesPage : Page, ILivePage
         Show(PauseBar, AccountService.PausedUntil is null ? null : AccountText.Paused());
         Show(MeteredBar, _accounts.IsKeptFromConnection ? UiText.Get("status.metered-note") : null);
 
-        bool isEmpty = _accounts.Sessions.Count == 0;
+        IReadOnlyList<string> unopened = _accounts.Unopened;
+        Show(UnopenedBar, unopened.Count == 0 ? null : UiText.Format("account.not-opened", ("names", string.Join(", ", unopened))));
+
+        bool isEmpty = _accounts.Sessions.Count == 0 && unopened.Count == 0;
         WelcomeCard.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         Welcome.Say(
             UiText.Get(_accounts.IsUnreadable ? "welcome.unreadable-title" : "welcome.title"),

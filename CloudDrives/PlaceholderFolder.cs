@@ -303,7 +303,7 @@ internal sealed partial class PlaceholderFolder(string path, string libraryId, A
             Moving?.Invoke();
             MoveItem(source, target, after.IsFolder);
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception e) when (e is UnauthorizedAccessException || (e is IOException refusal && IsRefusedByRights(refusal, target)))
         {
             // In a read-only library Windows lets nobody move anything in, not even this app. Showing it anew
             // works, at the cost of downloading it again.
@@ -363,6 +363,13 @@ internal sealed partial class PlaceholderFolder(string path, string libraryId, A
 
     /// <summary>True for the ways a file operation fails when a program has the file open or Windows refuses it.</summary>
     public static bool IsExpected(Exception e) => e is IOException or UnauthorizedAccessException or Win32Exception or COMException;
+
+    /// <summary>
+    /// Whether something could not be moved because the folder it goes to may only be read. For a folder Windows says the same
+    /// when a program has something in it open, and then it only has to wait.
+    /// </summary>
+    private static bool IsRefusedByRights(IOException e, string target) =>
+        FileHandles.Code(e) == (int)WIN32_ERROR.ERROR_ACCESS_DENIED && FolderProtection.RefusesNewIn(Path.GetDirectoryName(target)!);
 
     private static void MoveItem(string from, string to, bool isFolder)
     {

@@ -10,6 +10,9 @@ namespace SeafileSync.Sync;
 /// <param name="synced">What both sides last agreed on, which has the names the server knows things by.</param>
 internal sealed class HeldChanges(ChangeRules rules, SyncedTree synced)
 {
+    /// <summary>What was moved here and has to stay where it was on the server, by key.</summary>
+    private IReadOnlyCollection<long> _staying = [];
+
     /// <summary>What was moved to other libraries and is not there on the server yet. Null when that cannot be told now.</summary>
     private IReadOnlyCollection<long>? _elsewhere = [];
 
@@ -20,12 +23,29 @@ internal sealed class HeldChanges(ChangeRules rules, SyncedTree synced)
     /// <param name="keys">Its keys, or null when it cannot be told now, and then nothing is deleted.</param>
     public void NoteElsewhere(IReadOnlyCollection<long>? keys) => _elsewhere = keys;
 
+    /// <summary>
+    /// Notes which moves have to wait. The server still has those things where they were, so no folder around them is
+    /// deleted there. This is asked for anew each time the folder was looked at.
+    /// </summary>
+    public void NoteStaying(LocalScan scan) =>
+        _staying = [.. scan.Nodes.Where(node => node.IsMoved && HoldsMove(node)).Select(node => node.Synced!.Key)];
+
+    /// <summary>
+    /// Whether an item has a name that is never shown on any computer. The server keeps the name it has: with the new one,
+    /// the file would look deleted there, and would then be deleted here.
+    /// </summary>
+    public static bool HasUnusableName(LocalNode node) =>
+        node.Synced is { } known && known.Name != node.Item.Name
+        && ((!node.IsFolder && LocalNames.IsPerComputerFile(node.Item.Name)) || LocalNames.Check(node.Item.Name) != NameProblem.None);
+
     /// <summary>Whether a new item, or a file's new contents, have to wait.</summary>
     public bool HoldsContents(LocalNode node) =>
         !rules.IsEmpty && (node.Synced is { } known ? !MayChange(known.Key) : rules.IsReadOnly(FolderOnServer(node)));
 
     /// <summary>Whether an item's new name or place has to wait.</summary>
-    public bool HoldsMove(LocalNode node) => !rules.IsEmpty && (!MayChange(node.Synced!.Key) || rules.IsReadOnly(FolderOnServer(node)));
+    public bool HoldsMove(LocalNode node) => HasUnusableName(node) || IsMoveRefused(node);
+
+    private bool IsMoveRefused(LocalNode node) => !rules.IsEmpty && (!MayChange(node.Synced!.Key) || rules.IsReadOnly(FolderOnServer(node)));
 
     /// <summary>Whether a deletion has to wait.</summary>
     public bool HoldsDeletion(SyncedItem gone) => IsElsewhere(gone) || IsRefused(gone);
@@ -61,8 +81,13 @@ internal sealed class HeldChanges(ChangeRules rules, SyncedTree synced)
 
     private bool IsHeld(LocalNode node) => (node.IsMoved && HoldsMove(node)) || ((node.IsNew || node.IsChanged) && HoldsContents(node));
 
-    /// <summary>Whether the rules do not let something be deleted.</summary>
-    public bool IsRefused(SyncedItem gone) => !rules.IsEmpty && synced.PathOf(gone.Key) is { } path && !rules.MayDelete(path);
+    /// <summary>
+    /// Whether the rules do not let something be deleted, or something that was in it could not be moved on the server and
+    /// would be deleted with it.
+    /// </summary>
+    public bool IsRefused(SyncedItem gone) =>
+        _staying.Any(key => synced.IsAtOrIn(key, gone.Key))
+        || (!rules.IsEmpty && synced.PathOf(gone.Key) is { } path && !rules.MayDelete(path));
 
     private bool MayChange(long key) => synced.PathOf(key) is not { } path || rules.MayChange(path);
 

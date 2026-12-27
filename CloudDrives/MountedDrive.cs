@@ -309,11 +309,40 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         if (IsFolder(Path.Combine(Folder, path)))
         {
             // Nobody else lists what is in it on the way to another library. Until that is done, neither looks at it.
-            IDisposable[] holds = await Task.WhenAll(new[] { library, goal }.OfType<LibraryFolder>().Select(held => held.HoldAsync(RoundPatience))).ConfigureAwait(false);
+            IReadOnlyList<IDisposable> holds = await HoldAsync([.. new[] { library, goal }.OfType<LibraryFolder>()]).ConfigureAwait(false);
             _ = Task.Run(() => FinishMoveAsync(path, target, holds), CancellationToken.None);
         }
 
         return true;
+    }
+
+    /// <summary>Has all of these libraries wait, or none when that fails for one, which would then never sync again.</summary>
+    private static async Task<IReadOnlyList<IDisposable>> HoldAsync(IReadOnlyList<LibraryFolder> libraries)
+    {
+        List<IDisposable> holds = [];
+
+        try
+        {
+            foreach (LibraryFolder library in libraries)
+            {
+                holds.Add(await library.HoldAsync(RoundPatience).ConfigureAwait(false));
+            }
+
+            return holds;
+        }
+        catch
+        {
+            LetGo(holds);
+            throw;
+        }
+    }
+
+    private static void LetGo(IReadOnlyList<IDisposable> holds)
+    {
+        foreach (IDisposable hold in holds)
+        {
+            hold.Dispose();
+        }
     }
 
     /// <summary>
@@ -342,10 +371,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         }
         finally
         {
-            foreach (IDisposable hold in holds)
-            {
-                hold.Dispose();
-            }
+            LetGo(holds);
         }
     }
 

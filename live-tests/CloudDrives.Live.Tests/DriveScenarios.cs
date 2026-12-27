@@ -24,6 +24,8 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         ("always keep downloads, and freeing up space drops the contents", KeepsAndFrees),
         ("a department's drive comes and goes", TurnsADepartmentOnAndOff),
         ("libraries come, are renamed and go", FollowsLibraries),
+        ("a new library with the name of a renamed one does not get its files", SeparatesNamesakes),
+        ("a drive behind a link shows and protects everything as well", WorksBehindALink),
         ("without the server, downloaded files open and others say why not", WorksOffline),
         ("the drives return after a restart, with what changed meanwhile", SurvivesARestart),
     ];
@@ -128,6 +130,13 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         await RefreshUntilAsync(() => File.Exists(moved) && new FileInfo(Path.Combine(deep, "a.txt")).Length == 10, "the owner's changes show");
         Equal("b", File.ReadAllText(moved), "the moved file");
         await RefusedAsync(() => File.WriteAllText(moved, "x"), "changing a file after it was moved");
+
+        // So does a whole folder that the owner renames.
+        await administrator.RenameFolderAsync(library, "folder/deep", "deeper");
+        string deeper = Path.Combine(folder, "folder", "deeper");
+        await RefreshUntilAsync(() => File.Exists(Path.Combine(deeper, "a.txt")) && !Directory.Exists(deep), "the folder has its new name");
+        Equal("a, changed", File.ReadAllText(Path.Combine(deeper, "a.txt")), "the file in it");
+        await RefusedAsync(() => File.WriteAllText(Path.Combine(deeper, "new.txt"), "x"), "a new file in the renamed folder");
 
         // The owner allows changes after all.
         await administrator.ChangeShareAsync(library, person, "rw");
@@ -320,6 +329,73 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
 
         await person.DeleteLibraryAsync(library);
         await RefreshUntilAsync(() => !Directory.Exists(renamed), "the deleted library is gone");
+    }
+
+    private async Task SeparatesNamesakes()
+    {
+        string first = await person.CreateLibraryAsync("Namesake");
+        await person.UploadAsync(first, "first.txt", "first"u8.ToArray());
+        string folder = await LibraryAsync("Namesake");
+        Equal("first", File.ReadAllText(Path.Combine(folder, "first.txt")), "contents");
+
+        // The app hears of both at once.
+        string renamed = Path.Combine(Main, "Namesake before");
+        await Host.SendAsync("cut");
+        await person.RenameLibraryAsync(first, "Namesake before");
+        string second = await person.CreateLibraryAsync("Namesake");
+        await person.UploadAsync(second, "second.txt", "second"u8.ToArray());
+        await Host.SendAsync("restore");
+        await RefreshUntilAsync(() => File.Exists(Path.Combine(renamed, "first.txt")) && File.Exists(Path.Combine(folder, "second.txt")), "both libraries are there");
+        await Task.Delay(WouldHaveArrived);
+        Same(["second.txt = second"], ReadAll(folder), "the new library here");
+        Same(["first.txt = first"], ReadAll(renamed), "the renamed library here");
+        Same(["second.txt = second"], await person.ReadAllAsync(second), "the new library on the server");
+        Same(["first.txt = first"], await person.ReadAllAsync(first), "the renamed library on the server");
+    }
+
+    /// <summary>
+    /// Windows names files by where they really are. A drive whose folder is reached by a link, or is on a disk that is a
+    /// folder of another one, has another path there than the one it was made with.
+    /// </summary>
+    private async Task WorksBehindALink()
+    {
+        string library = await administrator.CreateLibraryAsync("Behind a link");
+        await administrator.UploadAsync(library, "folder/deep/a.txt", "a"u8.ToArray());
+        await administrator.ShareAsync(library, person, "rw");
+        string real = TestFolder.Drives + " elsewhere";
+        string link = TestFolder.Drives + " link";
+        Directory.CreateDirectory(real);
+        Link(link, real);
+
+        await Host.StopAsync();
+        await Host.StartAsync(link);
+        await Host.SendAsync("on main,shared-with-me");
+        string drive = Path.Combine(link, "Seafile - Shared with me");
+        string folder = Path.Combine(drive, "Behind a link");
+        await RefreshUntilAsync(() => Directory.Exists(folder), "the drive is shown");
+
+        Same(["deep"], Names(Path.Combine(folder, "folder")), "a folder that nobody opened before");
+        Equal("a", File.ReadAllText(Path.Combine(folder, "folder", "deep", "a.txt")), "a file in it");
+        await RefusedAsync(() => Directory.Move(folder, folder + " 2"), "renaming a library");
+        string straight = Path.Combine(real, "Seafile - Shared with me", "Behind a link");
+        await RefusedAsync(() => Directory.Move(straight, straight + " 2"), "renaming it by its real path");
+        Same(["folder/", "folder/deep/", "folder/deep/a.txt = a"], await administrator.ReadAllAsync(library), "the server");
+
+        File.WriteAllText(Path.Combine(folder, "folder", "new.txt"), "new");
+        await Wait.UntilAsync(async () => await administrator.ReadAsync(library, "folder/new.txt") == "new", "a new file is on the server");
+        File.Delete(Path.Combine(folder, "folder", "new.txt"));
+        await Wait.UntilAsync(async () => await administrator.ReadAsync(library, "folder/new.txt") is null, "a deletion is on the server");
+
+        // A program can empty a library as it can any folder, but the library itself stays.
+        await RefusedAsync(() => Directory.Delete(folder, true), "deleting a library");
+        Check(Directory.Exists(folder), "the library is still there");
+
+        await Host.SendAsync("on main");
+        await RefreshUntilAsync(() => !Directory.Exists(drive), "the drive is gone");
+        await Host.StopAsync();
+        await Host.StartAsync();
+        Directory.Delete(link);
+        Directory.Delete(real);
     }
 
     private async Task WorksOffline()

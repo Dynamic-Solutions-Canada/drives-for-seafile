@@ -85,7 +85,7 @@ internal static class DriveHost
                 IsMetered = () => _isMetered,
             };
 
-            bool? keepDownloaded;
+            DownloadedFiles? downloaded;
 
             await using (AccountDrives drives = new(http, account, state, options))
             {
@@ -99,12 +99,12 @@ internal static class DriveHost
                     ]);
                 using ExplorerParts parts = new(menu, ThumbnailsId, new ThumbnailSource(() => [(drives, new ItemClient(http, token))]));
                 drives.Start();
-                keepDownloaded = await ObeyAsync(drives, network);
+                downloaded = await ObeyAsync(drives, network);
             }
 
-            if (keepDownloaded is { } keep)
+            if (downloaded is { } choice)
             {
-                AccountDrives.RemoveAll(options.AccountId, state, keep);
+                AccountDrives.RemoveAll(options.AccountId, state, choice);
             }
 
             return 0;
@@ -121,8 +121,8 @@ internal static class DriveHost
     }
 
     /// <summary>Answers one command per connection until told to stop.</summary>
-    /// <returns>Null when only the program is to end. Otherwise all drives go, and this tells whether downloaded files stay.</returns>
-    private static async Task<bool?> ObeyAsync(AccountDrives drives, NetworkSwitch network)
+    /// <returns>Null when only the program is to end. Otherwise all drives go, and this tells what happens to downloaded files.</returns>
+    private static async Task<DownloadedFiles?> ObeyAsync(AccountDrives drives, NetworkSwitch network)
     {
         while (true)
         {
@@ -227,7 +227,7 @@ internal static class DriveHost
                     break;
                 case "leave":
                     await drives.FinishAsync();
-                    return command[1] == "keep";
+                    return Enum.Parse<DownloadedFiles>(command[1]);
                 case "allow":
                     drives.AllowDeletions(PlaceOf(command[1]).Key, PlaceOf(command[1]).Library);
                     break;

@@ -14,6 +14,7 @@ internal sealed class FaultScenarios(TestServer person, HostControl host) : Driv
     [
         ("fault: a file that grows on the server arrives whole", GrowsWhole),
         ("fault: files in compressed and encrypted folders arrive whole", FillsCompressedFolders),
+        ("fault: a file never seems to end early while it arrives", ReadsWholeWhileArrivingAsync),
         ("fault: a file whose space was freed stays once it is opened again", KeepsReopenedFiles),
         ("fault: a drive whose folder was renamed while the app was closed gets it back", BringsARenamedDriveBack),
     ];
@@ -125,6 +126,31 @@ internal sealed class FaultScenarios(TestServer person, HostControl host) : Driv
         }
     }
 
+    /// <summary>
+    /// Opens a file again and again whose space was freed. When Windows hands over parts before the file is whole, it says now
+    /// and then that the file ends where the next part is still on its way: in an encrypted folder about once in ten times.
+    /// </summary>
+    private async Task ReadsWholeWhileArrivingAsync()
+    {
+        const int rounds = 40;
+        byte[] contents = [.. Enumerable.Range(0, 3_000_000).Select(i => (byte)(i / 50))];
+        string library = await person.CreateLibraryAsync("Read whole");
+        await person.UploadAsync(library, "In/file.bin", contents);
+        string folder = Path.Combine(await LibraryAsync("Read whole"), "In");
+        await RefreshUntilAsync(() => Directory.Exists(folder) && Names(folder).Length == 1, "the file is shown");
+        string path = Path.Combine(folder, "file.bin");
+        File.ReadAllBytes(path);
+        Equal((0, 0), (Run("cipher.exe", ["/e", path]), Run("cipher.exe", ["/e", folder])), "what cipher.exe said");
+        await SettleAsync(person, library, Path.GetDirectoryName(folder)!);
+
+        for (int i = 0; i < rounds; i++)
+        {
+            File.SetAttributes(path, (File.GetAttributes(path) & ~AlwaysKeep) | OnlineOnly);
+            await Wait.UntilAsync(() => !IsHere(path), "its space is freed");
+            Check(ReadInParts(path, isPastMemory: i % 2 == 0).AsSpan().SequenceEqual(contents), $"the file is whole, round {i}");
+        }
+    }
+
     private async Task KeepsReopenedFiles()
     {
         string library = await person.CreateLibraryAsync("Reopened");
@@ -209,11 +235,16 @@ internal sealed class FaultScenarios(TestServer person, HostControl host) : Driv
     }
 
     /// <summary>Reads a file from the disk itself, and not what Windows still has of it in memory.</summary>
-    private static unsafe byte[] ReadPastMemory(string path)
+    private static byte[] ReadPastMemory(string path) => ReadInParts(path, isPastMemory: true);
+
+    /// <summary>Reads a file one part after the other, and fails when it ends before its length.</summary>
+    /// <param name="path">The file.</param>
+    /// <param name="isPastMemory">Whether to read from the disk itself, and not what Windows still has of it in memory.</param>
+    private static unsafe byte[] ReadInParts(string path, bool isPastMemory)
     {
         const FileOptions pastMemory = (FileOptions)0x20000000;
         const int portion = 1 << 20;
-        using SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, pastMemory);
+        using SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, isPastMemory ? pastMemory : FileOptions.None);
         byte[] contents = new byte[RandomAccess.GetLength(file)];
         void* aligned = NativeMemory.AlignedAlloc(portion, 4096);
 

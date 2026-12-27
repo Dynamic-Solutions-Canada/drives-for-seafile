@@ -17,9 +17,6 @@ namespace CloudDrives.Tests;
 /// </summary>
 internal sealed class SafetyScenarios(TestServer administrator, TestServer person, HostControl host) : DriveUse(host)
 {
-    /// <summary>Long enough for a change here to reach the server when nothing holds it back.</summary>
-    private static readonly TimeSpan WouldHaveArrived = TimeSpan.FromSeconds(7);
-
     /// <summary>How long a folder at the top of the drive has to keep its name before it becomes a library.</summary>
     private static readonly TimeSpan FolderNameSettles = TimeSpan.FromSeconds(30);
 
@@ -50,6 +47,8 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         ("a full disk loses and damages nothing", SurvivesAFullDisk),
         ("a folder left by an earlier installation is never taken over", RefusesFolderInTheWay),
         ("taking all drives away keeps downloaded files when asked to", TakesDrivesAway),
+        ("taking all drives away puts downloaded files into the recycle bin", RecyclesDrives),
+        ("a folder that changed is told from one that did not", TellsChangedFolders),
         ("the drives are not put where they cannot work", ChecksPlaces),
     ];
 
@@ -95,7 +94,7 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         // Kept: what was downloaded and what could not be sent, both as ordinary files.
         await Host.AnswerAsync("500", "PUT /seafhttp/");
         File.WriteAllText(Path.Combine(folder, "unsent.txt"), "unsent");
-        await Host.LeaveAsync(keepDownloaded: true);
+        await Host.LeaveAsync(DownloadedFiles.Keep);
         Same([], RegisteredLabels(), "drives");
         Same(["folder/", "folder/deep/", "folder/deep/here.txt = deep", "here.txt = here", "unsent.txt = unsent"], ReadAll(folder), "what stayed");
         File.WriteAllText(Path.Combine(folder, "here.txt"), "changed later");
@@ -116,13 +115,116 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         Equal("here", File.ReadAllText(Path.Combine(folder, "here.txt")), "contents again");
 
         // Not kept: nothing stays.
-        await Host.LeaveAsync(keepDownloaded: false);
+        await Host.LeaveAsync(DownloadedFiles.Delete);
         Same([], RegisteredLabels(), "drives");
         Check(!Directory.Exists(Main), "the drive's folder is gone");
         Same(before, await person.ReadAllAsync(library), "the server again");
         await Host.StartAsync();
         await RefreshUntilAsync(() => Directory.Exists(folder), "the drive is back");
     }
+
+    private async Task RecyclesDrives()
+    {
+        string whole = await person.CreateLibraryAsync("Recycled whole");
+        await person.UploadAsync(whole, "whole here.txt", "whole"u8.ToArray());
+        await person.UploadAsync(whole, "in/deep/whole deep.txt", "deep"u8.ToArray());
+        await person.UploadAsync(whole, "online.txt", "online"u8.ToArray());
+        string mixed = await person.CreateLibraryAsync("Recycled in part");
+        await person.UploadAsync(mixed, "beside/mixed here.txt", "mixed"u8.ToArray());
+        await person.UploadAsync(mixed, "clean/mixed deep.txt", "clean"u8.ToArray());
+        string shut = await person.CreateLibraryAsync("Recycled, not readable");
+        await person.UploadAsync(shut, "closed/shut here.txt", "shut"u8.ToArray());
+        string wholeFolder = await LibraryAsync("Recycled whole");
+        string mixedFolder = await LibraryAsync("Recycled in part");
+        string shutFolder = await LibraryAsync("Recycled, not readable");
+        await RefreshUntilAsync(() => Names(wholeFolder).Length == 3 && Names(mixedFolder).Length == 2 && Names(shutFolder).Length == 1, "everything is there");
+
+        foreach (string file in new[] { @"whole here.txt", @"in\deep\whole deep.txt" })
+        {
+            File.ReadAllText(Path.Combine(wholeFolder, file));
+        }
+
+        foreach (string file in new[] { @"beside\mixed here.txt", @"clean\mixed deep.txt" })
+        {
+            File.ReadAllText(Path.Combine(mixedFolder, file));
+        }
+
+        IReadOnlyList<string> before = [.. await person.ReadAllAsync(whole), .. await person.ReadAllAsync(mixed)];
+        string[] recycledBefore = RecycledFiles();
+        await Host.AnswerAsync("500", "PUT /seafhttp/");
+        File.WriteAllText(Path.Combine(mixedFolder, "beside", "unsent.txt"), "unsent");
+        Equal("shut", File.ReadAllText(Path.Combine(shutFolder, "closed", "shut here.txt")), "contents before");
+        FileSystemAccessRule noLooking = new(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+        DirectoryInfo closed = new(Path.Combine(shutFolder, "closed"));
+        DirectorySecurity rights = closed.GetAccessControl();
+        rights.AddAccessRule(noLooking);
+        closed.SetAccessControl(rights);
+        await Host.LeaveAsync(DownloadedFiles.Recycle);
+
+        // One library that cannot be looked through stays as it is, and does not keep the others.
+        rights = closed.GetAccessControl();
+        rights.RemoveAccessRuleSpecific(noLooking);
+        closed.SetAccessControl(rights);
+        Same(["closed/", "closed/shut here.txt = shut"], ReadAll(shutFolder), "the library that nobody could look through");
+
+        // What never reached the server stays in its place, and is not in the bin.
+        Same([], RegisteredLabels(), "drives");
+        Check(!Directory.Exists(wholeFolder), "the library with nothing unsent is gone");
+        Same(["beside/", "beside/unsent.txt = unsent"], ReadAll(mixedFolder), "what stayed");
+        string[] recycled = [.. RecycledFiles().Except(recycledBefore)];
+        Same(["clean", "deep", "mixed", "whole"], recycled.Select(File.ReadAllText).Order(StringComparer.Ordinal), "what the recycle bin holds");
+        Equal(TopInBin(recycled.Single(path => path.EndsWith("whole here.txt", StringComparison.Ordinal))), TopInBin(recycled.Single(path => path.EndsWith("whole deep.txt", StringComparison.Ordinal))), "the item that holds both files of the whole library");
+        Same(before, [.. await person.ReadAllAsync(whole), .. await person.ReadAllAsync(mixed)], "the server");
+
+        // The drive takes its folder back and sends what stayed.
+        await Host.StartAsync();
+        await Wait.UntilAsync(async () => await person.ReadAsync(mixed, "beside/unsent.txt") == "unsent", "what stayed reaches the server");
+        await RefreshUntilAsync(() => Directory.Exists(wholeFolder) && Names(wholeFolder).Length == 3, "the library is back");
+    }
+
+    /// <summary>What decides, at the last moment, whether something may still go to the recycle bin.</summary>
+    private static Task TellsChangedFolders()
+    {
+        string folder = Directory.CreateTempSubdirectory("contents").FullName;
+        string inside = Path.Combine(folder, "in", "deep");
+        string file = Path.Combine(inside, "file.txt");
+
+        try
+        {
+            Directory.CreateDirectory(inside);
+            File.WriteAllText(file, "one");
+            DateTime date = File.GetLastWriteTimeUtc(file);
+            FolderContents before = FolderContents.Of(folder);
+
+            bool IsSame() => FolderContents.Of(folder).IsSameAs(before) && FolderContents.Of(file).IsSameAs(before.Below(file));
+
+            Check(IsSame(), "nothing changed");
+            File.WriteAllText(file, "longer");
+            File.SetLastWriteTimeUtc(file, date);
+            Check(!IsSame(), "another size is noticed");
+            File.WriteAllText(file, "two");
+            File.SetLastWriteTimeUtc(file, date.AddSeconds(2));
+            Check(!IsSame(), "another date is noticed");
+            File.WriteAllText(file, "one");
+            File.SetLastWriteTimeUtc(file, date);
+            Check(IsSame(), "it is as before again");
+            Directory.CreateDirectory(Path.Combine(folder, "in", "new"));
+            Check(!IsSame(), "a new folder is noticed");
+            Directory.Delete(Path.Combine(folder, "in", "new"));
+            File.WriteAllText(Path.Combine(folder, "new.txt"), "new");
+            Check(!FolderContents.Of(folder).IsSameAs(before), "a new file is noticed");
+            Check(FolderContents.Of(inside).IsSameAs(before.Below(inside)), "a folder beside it is as before");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The item in the recycle bin that a file belongs to: itself, or the folder that was deleted with it.</summary>
+    private static string TopInBin(string path) => path.Split('\\')[3];
 
     private Task ChecksPlaces()
     {
@@ -385,6 +487,11 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
             }
 
             Same(["deep/", "deep/new.txt = new", "edited.txt = edited"], ReadAll(folder), "what is left here");
+
+            if (!isLast)
+            {
+                await SeparatesFromNamesakeAsync(drive, name);
+            }
         }
         finally
         {
@@ -397,6 +504,22 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         await administrator.ShareAsync(library, person, "rw");
         await RefreshUntilAsync(async () => (await administrator.ReadAllAsync(library)).Count == 6, "what was left is on the server");
         Equal(string.Empty, await Host.SendAsync("left-over"), "what is left now");
+    }
+
+    /// <summary>Shares another library with the name of the one that left files here. It must not get them.</summary>
+    private async Task SeparatesFromNamesakeAsync(string drive, string name)
+    {
+        await Host.AnswerAsUsualAsync();
+        string other = await administrator.CreateLibraryAsync(name);
+        await administrator.UploadAsync(other, "other.txt", "other"u8.ToArray());
+        await administrator.ShareAsync(other, person, "rw");
+        string folder = Path.Combine(drive, $"{name} ({other[..4]})");
+        await RefreshUntilAsync(() => File.Exists(Path.Combine(folder, "other.txt")), "the other library has a folder of its own");
+        await Task.Delay(WouldHaveArrived);
+        Same(["other.txt = other"], await administrator.ReadAllAsync(other), "the other library on the server");
+        Same(["deep/", "deep/new.txt = new", "edited.txt = edited"], ReadAll(Path.Combine(drive, name)), "what is still left here");
+        await administrator.EndShareAsync(other, person);
+        await RefreshUntilAsync(() => !Directory.Exists(folder), "the other library is gone");
     }
 
     private async Task KeepsRefusedLibrary()
@@ -1072,14 +1195,6 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         byte[] contents = new byte[size];
         Array.Fill(contents, value);
         return contents;
-    }
-
-    /// <summary>Makes the kind of link that needs no special rights, which .NET has no call for.</summary>
-    private static void Link(string path, string target)
-    {
-        using Process command = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{path}\" \"{target}\"") { CreateNoWindow = true })!;
-        command.WaitForExit();
-        Equal(0, command.ExitCode, "making a link");
     }
 
     private async Task<int> CountAsync(string library)

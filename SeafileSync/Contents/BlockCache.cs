@@ -5,8 +5,13 @@ namespace SeafileSync.Contents;
 /// and a block has to be downloaded whole, so without this the same block would be fetched again and again.
 /// </summary>
 /// <param name="capacity">How many bytes of finished blocks to keep. Blocks still arriving are not counted.</param>
-public sealed class BlockCache(long capacity = 64 * 1024 * 1024)
+/// <param name="keepFor">
+/// How long to keep finished blocks after the last read of any of them. One minute when left out: a program that still
+/// reads a file asks far more often, and the app runs all day, so it must not hold on to them until it ends.
+/// </param>
+public sealed class BlockCache(long capacity = 64 * 1024 * 1024, TimeSpan? keepFor = null)
 {
+    private readonly TimeSpan _keepFor = keepFor ?? TimeSpan.FromMinutes(1);
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Entry> _entries = [];
 
@@ -14,6 +19,24 @@ public sealed class BlockCache(long capacity = 64 * 1024 * 1024)
     private readonly LinkedList<string> _order = [];
 
     private long _size;
+
+    /// <summary>When a finished block was last read, as <see cref="Environment.TickCount64"/>.</summary>
+    private long _lastUse;
+
+    /// <summary>Whether <see cref="DropWhenIdleAsync"/> is waiting.</summary>
+    private bool _isWatched;
+
+    /// <summary>How many bytes of finished blocks are kept now.</summary>
+    public long Size
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _size;
+            }
+        }
+    }
 
     /// <summary>Returns a block, joining a download that is already under way or starting one.</summary>
     /// <param name="id">The block's ID.</param>
@@ -111,6 +134,48 @@ public sealed class BlockCache(long capacity = 64 * 1024 * 1024)
             _entries.Remove(oldest.Value);
             _size -= dropped.Block.Result.Length;
         }
+
+        _lastUse = Environment.TickCount64;
+
+        if (!_isWatched && _size > 0)
+        {
+            _isWatched = true;
+            _ = DropWhenIdleAsync();
+        }
+    }
+
+    /// <summary>Waits until no block was read for a while, and then drops all finished ones.</summary>
+    private async Task DropWhenIdleAsync()
+    {
+        TimeSpan left = _keepFor;
+
+        while (left > TimeSpan.Zero)
+        {
+            await Task.Delay(left).ConfigureAwait(false);
+
+            lock (_lock)
+            {
+                left = _keepFor - TimeSpan.FromMilliseconds(Environment.TickCount64 - _lastUse);
+
+                if (left <= TimeSpan.Zero)
+                {
+                    DropFinished();
+                    _isWatched = false;
+                }
+            }
+        }
+    }
+
+    /// <summary>Drops every finished block. A reader that has one at this moment keeps it until it is done.</summary>
+    private void DropFinished()
+    {
+        foreach (string id in _order)
+        {
+            _entries.Remove(id);
+        }
+
+        _order.Clear();
+        _size = 0;
     }
 
     private sealed class Entry(Task<byte[]> block, CancellationTokenSource stop)

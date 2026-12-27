@@ -1,3 +1,5 @@
+using System.Data.Common;
+using System.IO;
 using CloudDrives;
 using DrivesForSeafile.Classes;
 using Microsoft.UI.Dispatching;
@@ -6,6 +8,19 @@ using SeafileSync.Sync;
 using SeafileSync.Web;
 
 namespace DrivesForSeafile.Services;
+
+/// <summary>How adding an account ended.</summary>
+public enum AddedAccount
+{
+    /// <summary>Its drives are appearing.</summary>
+    Added,
+
+    /// <summary>It is listed already, under another of its names or addresses.</summary>
+    Listed,
+
+    /// <summary>It could not be saved, so it was not added: it would be gone after a restart, and its drives would not.</summary>
+    NotSaved,
+}
 
 /// <summary>
 /// The accounts the app shows drives for. Used from the interface's thread only, and raises its events there.
@@ -25,9 +40,24 @@ public sealed class AccountService
     /// <summary>The accounts that were opened again because of damage, so that a failing disk does not cause it for ever.</summary>
     private readonly HashSet<string> _repaired = [];
 
+    /// <summary>
+    /// Lets one thing at a time be done to the accounts as a whole. Signing out can wait a minute for the server, and
+    /// the same account must not be added, moved or opened again meanwhile.
+    /// </summary>
+    private readonly SemaphoreSlim _turn = new(1, 1);
+
+    /// <summary>Saved accounts that could not be opened, for example because the disk is full. They are tried again.</summary>
+    private readonly List<SavedAccount> _unopened = [];
+
+    private readonly DispatcherQueueTimer _tryAgain;
+
     public AccountService(DispatcherQueue interfaceQueue)
     {
         _interface = interfaceQueue;
+        _tryAgain = interfaceQueue.CreateTimer();
+        _tryAgain.Interval = TimeSpan.FromSeconds(30);
+        _tryAgain.IsRepeating = false;
+        _tryAgain.Tick += (_, _) => OpenTheRest();
         _device = new Device(_store.DeviceId, Environment.MachineName, AccountSession.ShortVersion);
     }
 
@@ -40,6 +70,9 @@ public sealed class AccountService
     /// <summary>True when the saved accounts could not be read. See <see cref="AccountStore.IsUnreadable"/>.</summary>
     public bool IsUnreadable => _store.IsUnreadable && _sessions.Count == 0;
 
+    /// <summary>The names of the accounts that could not be opened on this computer. The app goes on trying.</summary>
+    public IReadOnlyList<string> Unopened => [.. _unopened.Select(saved => saved.Name)];
+
     /// <summary>Shows the drives of every saved account.</summary>
     public void Start()
     {
@@ -48,7 +81,7 @@ public sealed class AccountService
             Open(saved);
         }
 
-        Logger.Info("Started with {0} accounts", _sessions.Count);
+        Logger.Info("Started with {0} accounts, {1} could not be opened", _sessions.Count, _unopened.Count);
     }
 
     /// <summary>Signs in to an account and shows its drives.</summary>
@@ -57,16 +90,17 @@ public sealed class AccountService
     /// <param name="password">The password. Not kept.</param>
     /// <param name="code">The authenticator's code, once the server has asked for one.</param>
     /// <param name="driveSuffix">Tells the drives from another account's. Only used when there is one already.</param>
-    /// <returns>False when the account is listed already, under another of its names or addresses.</returns>
+    /// <param name="cancellation">Stops it. Nothing is added then.</param>
     /// <exception cref="SeafileException">The sign-in failed.</exception>
-    public async Task<bool> AddAsync(Uri server, string user, string password, string? code, string? driveSuffix)
+    /// <exception cref="OperationCanceledException">It was stopped.</exception>
+    public Task<AddedAccount> AddAsync(Uri server, string user, string password, string? code, string? driveSuffix, CancellationToken cancellation) => InTurnAsync(async () =>
     {
-        (Uri address, string token, Account account) = await SignInAsync(server, user, password, code);
+        (Uri address, string token, Account account) = await SignInAsync(server, user, password, code, cancellation);
 
-        if (_sessions.Any(session => new Uri(session.Saved.Server) == address && session.Saved.ServerId == account.Id))
+        if (Listed.Any(saved => new Uri(saved.Server) == address && saved.ServerId == account.Id))
         {
             // The server gives one computer one token, so ending this one would end the listed account's too.
-            return false;
+            return AddedAccount.Listed;
         }
 
         SavedAccount saved = new()
@@ -77,50 +111,79 @@ public sealed class AccountService
             ServerId = account.Id,
             Name = account.Name,
             Token = token,
-            DriveSuffix = _sessions.Count == 0 ? null : driveSuffix,
+            DriveSuffix = Listed.Any() ? driveSuffix : null,
         };
 
+        cancellation.ThrowIfCancellationRequested();
         _store.Add(saved);
+
+        if (!_store.IsSaved(saved))
+        {
+            _store.Remove(saved);
+            return AddedAccount.NotSaved;
+        }
+
         Open(saved);
         Changed?.Invoke();
-        return true;
-    }
+        return AddedAccount.Added;
+    }, cancellation);
 
     /// <summary>Signs in to a listed account again, after the server ended the sign-in. Its drives stay as they are.</summary>
     /// <exception cref="SeafileException">The sign-in failed.</exception>
-    public async Task SignInAgainAsync(AccountSession session, string password, string? code)
+    /// <exception cref="OperationCanceledException">It was stopped.</exception>
+    public Task SignInAgainAsync(AccountSession session, string password, string? code, CancellationToken cancellation) => InTurnAsync(async () =>
     {
         SavedAccount saved = session.Saved;
-        (Uri address, saved.Token, _) = await SignInAsync(new Uri(saved.Server), saved.User, password, code);
-        saved.Server = address.ToString();
-        _store.Save();
-        await ReopenAsync(session);
-    }
+        (Uri address, string token, _) = await SignInAsync(new Uri(saved.Server), saved.User, password, code, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+
+        if (FindCurrent(session) is { } current)
+        {
+            (saved.Server, saved.Token) = (address.ToString(), token);
+            _store.Save();
+            await ReopenAsync(current);
+        }
+
+        return true;
+    }, cancellation);
 
     /// <summary>Signs out of an account and takes its drives away.</summary>
     /// <param name="session">The account.</param>
-    /// <param name="keepDownloaded">Whether files that were downloaded stay as ordinary files.</param>
+    /// <param name="downloaded">What happens to files that were downloaded.</param>
     /// <returns>The folders in which files are left.</returns>
-    public async Task<IReadOnlyList<string>> RemoveAsync(AccountSession session, bool keepDownloaded)
+    public Task<IReadOnlyList<string>> RemoveAsync(AccountSession session, DownloadedFiles downloaded) => InTurnAsync(async () =>
     {
-        _sessions = [.. _sessions.Where(other => other != session)];
+        if (FindCurrent(session) is not { } current)
+        {
+            return [];
+        }
+
+        _sessions = [.. _sessions.Where(other => other != current)];
         Changed?.Invoke();
-        IReadOnlyList<string> left = await session.SignOutAsync(keepDownloaded);
-        _store.Remove(session.Saved);
+        IReadOnlyList<string> left = await current.SignOutAsync(downloaded);
+        _store.Remove(current.Saved);
         Changed?.Invoke();
         return left;
-    }
+    });
 
     /// <summary>Signs out of every account, so that nothing of the app is left when it is uninstalled next.</summary>
-    /// <param name="keepDownloaded">Whether files that were downloaded stay as ordinary files.</param>
+    /// <param name="downloaded">What happens to files that were downloaded.</param>
     /// <returns>The folders in which files are left.</returns>
-    public async Task<IReadOnlyList<string>> RemoveAllAsync(bool keepDownloaded)
+    public async Task<IReadOnlyList<string>> RemoveAllAsync(DownloadedFiles downloaded)
     {
         List<string> left = [];
 
+        // Only an open account can be signed out of, and its unsent files sent.
+        await InTurnAsync(() => Task.FromResult(OpenUnopened()));
+
         foreach (AccountSession session in _sessions)
         {
-            left.AddRange(await RemoveAsync(session, keepDownloaded));
+            left.AddRange(await RemoveAsync(session, downloaded));
+        }
+
+        if (_unopened.Count > 0)
+        {
+            left.Add(AccountSession.DrivesFolderIn(DrivesPlace));
         }
 
         return left;
@@ -148,7 +211,7 @@ public sealed class AccountService
     /// </summary>
     /// <param name="place">The folder to make the drives' folder in. <see cref="DrivePlace.FindProblem"/> has to accept it.</param>
     /// <returns>The folders that stay in use because files in them never reached the server.</returns>
-    public async Task<IReadOnlyList<string>> MoveDrivesAsync(string place)
+    public Task<IReadOnlyList<string>> MoveDrivesAsync(string place) => InTurnAsync<IReadOnlyList<string>>(async () =>
     {
         // First, so that a restart in the middle goes on at the new place.
         _store.DrivesPlace = place;
@@ -156,16 +219,19 @@ public sealed class AccountService
 
         foreach (AccountSession session in _sessions)
         {
-            left.AddRange(await session.TakeDrivesAwayAsync(keepDownloaded: false));
+            left.AddRange(await session.TakeDrivesAwayAsync(DownloadedFiles.Delete));
             await ReopenAsync(session);
         }
 
         return left;
-    }
+    });
 
     /// <summary>Whether an account is listed already. Two copies of one account would show the same drives twice.</summary>
-    public bool IsListed(Uri server, string user) => _sessions.Any(session =>
-        new Uri(session.Saved.Server) == server && string.Equals(session.Saved.User, user, StringComparison.OrdinalIgnoreCase));
+    public bool IsListed(Uri server, string user) => Listed.Any(saved =>
+        new Uri(saved.Server) == server && string.Equals(saved.User, user, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Every account that is not being signed out of, also those that could not be opened.</summary>
+    private IEnumerable<SavedAccount> Listed => _sessions.Select(session => session.Saved).Concat(_unopened);
 
     /// <summary>Checks every server now.</summary>
     public void Refresh()
@@ -220,6 +286,7 @@ public sealed class AccountService
     /// </summary>
     public void Stop()
     {
+        _tryAgain.Stop();
         Task[] closing = [.. _sessions.Select(session => Task.Run(async () => await session.DisposeAsync()))];
 
         if (!Task.WaitAll(closing, TimeSpan.FromSeconds(3)))
@@ -233,7 +300,7 @@ public sealed class AccountService
     {
         get
         {
-            if (_sessions.Any(session => session.Status == DrivesStatus.SignedOut || session.HasObstacles || session.HasFolderQuestions || session.HeldDeletions.Any()) || IsUnreadable)
+            if (_sessions.Any(session => session.Status == DrivesStatus.SignedOut || session.HasObstacles || session.HasFolderQuestions || session.HeldDeletions.Any()) || IsUnreadable || _unopened.Count > 0)
             {
                 return TrayState.NeedsAttention;
             }
@@ -253,14 +320,37 @@ public sealed class AccountService
     }
 
     /// <returns>The address the server really answers at, the token, and the account.</returns>
-    private async Task<(Uri Address, string Token, Account Account)> SignInAsync(Uri server, string user, string password, string? code)
+    private async Task<(Uri Address, string Token, Account Account)> SignInAsync(Uri server, string user, string password, string? code, CancellationToken cancellation)
     {
         // Asked first, so that a wrong address is not reported as a wrong password.
-        Uri address = await ServerFinder.FindAsync(server, AccountSession.Connect);
+        Uri address = await ServerFinder.FindAsync(server, AccountSession.Connect, cancellation);
         using SeafileHttp http = AccountSession.Connect(address);
-        string token = await new AccountClient(http).SignInAsync(user, password, code, _device);
-        return (address, token, await new AccountClient(http, token).GetAccountAsync());
+        string token = await new AccountClient(http).SignInAsync(user, password, code, _device, cancellation);
+        return (address, token, await new AccountClient(http, token).GetAccountAsync(cancellation));
     }
+
+    /// <summary>Does something to the accounts once nothing else is being done to them.</summary>
+    /// <param name="work">What to do. It must not wait for a turn of its own.</param>
+    /// <param name="cancellation">Stops waiting.</param>
+    private async Task<T> InTurnAsync<T>(Func<Task<T>> work, CancellationToken cancellation = default)
+    {
+        await _turn.WaitAsync(cancellation);
+
+        try
+        {
+            return await work();
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
+    /// <summary>
+    /// The session an account has now. It gets another one each time its drives are started anew, so what a window holds
+    /// can be an old one. Null when the account was signed out of.
+    /// </summary>
+    private AccountSession? FindCurrent(AccountSession session) => _sessions.FirstOrDefault(other => other.Saved == session.Saved);
 
     /// <summary>Starts an account's drives anew. They stay in Explorer meanwhile.</summary>
     private async Task ReopenAsync(AccountSession session)
@@ -279,17 +369,79 @@ public sealed class AccountService
     {
         if (session.IsStateDamaged && _sessions.Contains(session) && _repaired.Add(session.Saved.Id))
         {
-            Logger.Warn("What was remembered about an account is damaged, so its drives are compared with the server anew");
-            await ReopenAsync(session);
+            await InTurnAsync(async () =>
+            {
+                // It can have been signed out of, or started anew, while this waited.
+                if (_sessions.Contains(session))
+                {
+                    Logger.Warn("What was remembered about an account is damaged, so its drives are compared with the server anew");
+                    await ReopenAsync(session);
+                }
+
+                return true;
+            });
             return;
         }
 
         Changed?.Invoke();
     }
 
+    /// <summary>Tries the accounts again that could not be opened, unless something else is being done just now.</summary>
+    private void OpenTheRest()
+    {
+        if (!_turn.Wait(0))
+        {
+            _tryAgain.Start();
+            return;
+        }
+
+        try
+        {
+            if (OpenUnopened())
+            {
+                Changed?.Invoke();
+            }
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
+    /// <returns>True when an account could be opened now.</returns>
+    private bool OpenUnopened()
+    {
+        SavedAccount[] waiting = [.. _unopened];
+        _unopened.Clear();
+
+        foreach (SavedAccount saved in waiting)
+        {
+            Open(saved);
+        }
+
+        return _unopened.Count < waiting.Length;
+    }
+
+    /// <summary>
+    /// Shows an account's drives. When what is remembered about it cannot be opened, for example because the disk is full,
+    /// it is tried again later, so that one account does not keep the others from working.
+    /// </summary>
     private void Open(SavedAccount saved)
     {
-        AccountSession session = new(saved, _store, _device, PausedUntil, Preferences);
+        AccountSession session;
+
+        try
+        {
+            session = new AccountSession(saved, _store, _device, PausedUntil, Preferences);
+        }
+        catch (Exception e) when (e is DbException or IOException or UnauthorizedAccessException)
+        {
+            Logger.Error(e, "An account could not be opened, and is tried again");
+            _unopened.Add(saved);
+            _tryAgain.Start();
+            return;
+        }
+
         session.Changed += () => _interface.TryEnqueue(() => OnSessionChanged(session));
         _sessions = [.. _sessions, session];
         session.Start();

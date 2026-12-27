@@ -15,6 +15,8 @@ return await Harness.RunAsync(
     .. RandomTests.All,
     .. TroubleTests.All,
     .. PlaceTests.All,
+    .. SequenceTests.All,
+    .. SequenceTests.OfDrives,
     .. StopTests.All,
     .. DocumentTests.All,
     .. UnsentTests.All,

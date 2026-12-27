@@ -657,11 +657,26 @@ internal sealed class OrdinaryFolder(IDisk disk, FolderPair pair, LocalRecords r
         return true;
     }
 
-    /// <summary>Gives a file whose contents are the server's the server's date too. If that is not possible now, it keeps its own.</summary>
-    private DiskItem WithDate(string target, DiskItem there, long modified) =>
-        there.Kind == LocalKind.File && there.Modified != DiskItem.Possible(modified)
-            ? disk.SetDate(target, there, DiskItem.Possible(modified)) ?? throw new IOException("A file changed just now.")
-            : there;
+    /// <summary>
+    /// Gives a file whose contents are the server's the server's date too. If that is not possible now, it keeps its own:
+    /// what was done to the file before this still has to be written down.
+    /// </summary>
+    private DiskItem WithDate(string target, DiskItem there, long modified)
+    {
+        if (there.Kind != LocalKind.File || there.Modified == DiskItem.Possible(modified))
+        {
+            return there;
+        }
+
+        try
+        {
+            return disk.SetDate(target, there, DiskItem.Possible(modified)) ?? there;
+        }
+        catch (Exception e) when (IsExpected(e))
+        {
+            return there;
+        }
+    }
 
     private LocalFile? OpenInUse(string path, string target)
     {

@@ -89,6 +89,83 @@ internal static class LeftBehind
         }
     }
 
+    /// <summary>
+    /// Finds what can go once everything that is only online is gone: files that are as the server has them, and folders
+    /// with nothing else in them. Comes before Windows forgets the drive, because after that nothing tells them from files
+    /// that were never sent.
+    /// </summary>
+    /// <param name="fullPath">The file or folder to look at.</param>
+    /// <param name="libraryId">The library it is in.</param>
+    /// <returns>The largest such folders, and the files outside them. Only the path itself when all of it can go.</returns>
+    public static IReadOnlyList<string> FindDownloaded(string fullPath, string libraryId)
+    {
+        List<string> found = [];
+
+        if (CollectDownloaded(fullPath, libraryId, found))
+        {
+            return [fullPath];
+        }
+
+        return found;
+    }
+
+    /// <param name="fullPath">The file or folder.</param>
+    /// <param name="libraryId">The library it is in.</param>
+    /// <param name="found">Takes the parts that can go when not all of it can.</param>
+    /// <returns>True when all of it can go.</returns>
+    private static bool CollectDownloaded(string fullPath, string libraryId, List<string> found)
+    {
+        try
+        {
+            using OpenedItem? item = OpenedItem.Open(fullPath, Others.MayWrite);
+
+            if (item?.Identity is not { } identity || item.Attributes.HasFlag(Placeholders.NotFullyHere))
+            {
+                return false;
+            }
+
+            if (!item.Attributes.HasFlag(FileAttributes.Directory))
+            {
+                return item.IsUnchanged && identity.LibraryId == libraryId;
+            }
+
+            List<string> below = [];
+            bool isAll = true;
+
+            foreach (ListedItem child in ListedItem.In(fullPath))
+            {
+                // Leftovers go with their folder and are no reason to keep it.
+                if (child.Kind == LocalKind.File && LocalNames.IsLeftover(child.Name))
+                {
+                    continue;
+                }
+
+                string path = Path.Combine(fullPath, child.Name);
+
+                if (CollectDownloaded(path, libraryId, below))
+                {
+                    below.Add(path);
+                }
+                else
+                {
+                    isAll = false;
+                }
+            }
+
+            if (!isAll)
+            {
+                found.AddRange(below);
+            }
+
+            return isAll;
+        }
+        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        {
+            Logger.Info("An item could not be looked at and stays: {0}", e.Message);
+            return false;
+        }
+    }
+
     private static bool ClearFile(string fullPath, string libraryId, bool keepDownloaded)
     {
         // Opened anew, so that nobody can write to it between the check and the deletion.

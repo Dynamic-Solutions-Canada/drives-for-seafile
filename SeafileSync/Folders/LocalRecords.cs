@@ -28,11 +28,13 @@ internal sealed class LocalRecords
     {
         (_file, _driveKey, _libraryId) = (file, driveKey, libraryId);
 
-        // What was deleted since goes now rather than at once, because a record can be written before its item is.
+        // What was deleted since goes now rather than at once, because a record can be written before its item is. But not while
+        // a save is unfinished: that names what is here by the keys it had before, which the synced items may not have any more.
         _file.Execute(
             """
             DELETE FROM local_items WHERE drive_key = $drive AND library_id = $library
             AND key NOT IN (SELECT key FROM synced_items WHERE drive_key = $drive AND library_id = $library)
+            AND NOT EXISTS (SELECT 1 FROM mirrors WHERE drive_key = $drive AND library_id = $library AND pending_save IS NOT NULL)
             """,
             ("$drive", driveKey),
             ("$library", libraryId));

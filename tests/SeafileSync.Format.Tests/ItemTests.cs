@@ -17,6 +17,7 @@ internal static class ItemTests
         ("a share link is found with its password and its end", FindsLinks),
         ("a share link is made exactly as asked for", MakesLinks),
         ("why a share link was refused is passed on, but not logged", PassesOnReasons),
+        ("a share link that could not be ended is not in what is logged", KeepsLinksOutOfLogs),
         ("something that is no web address is never offered as a link", RefusesOddLinks),
         ("a file without a picture is not an error, a missing server is", TellsMissingPictures),
         ("pages of files with odd names have the right address", FindsPages),
@@ -90,6 +91,13 @@ internal static class ItemTests
         client = Client([], _ => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("<html>") });
         e = await Harness.FailsAsync<SeafileException>(() => client.CreateLinkAsync(Library, "a.txt", isFolder: false, null, null), "an answer nobody can read");
         Harness.Equal(null, e.Reason, "the reason then");
+    }
+
+    private static async Task KeepsLinksOutOfLogs()
+    {
+        ItemClient client = Client([], _ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        SeafileException e = await Harness.FailsAsync<SeafileException>(() => client.EndLinkAsync(new ShareLink("a8933b", "https://seafile.test/", null, null, false)), "a server in trouble");
+        Harness.Check(!e.ToString().Contains("a8933b", StringComparison.Ordinal) && e.Message.Contains("share-links", StringComparison.Ordinal), "only the link's token to be left out");
     }
 
     private static async Task RefusesOddLinks()

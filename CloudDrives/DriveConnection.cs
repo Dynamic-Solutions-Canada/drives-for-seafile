@@ -31,6 +31,8 @@ internal sealed class DriveConnection : IDisposable
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
     private readonly IDriveContents _contents;
+
+    /// <summary>The drive's folder, as the questions name it.</summary>
     private readonly string _folder;
     private readonly DiskRoom _room;
 
@@ -49,7 +51,7 @@ internal sealed class DriveConnection : IDisposable
     private DriveConnection(string folder, IDriveContents contents)
     {
         _contents = contents;
-        _folder = WithoutDriveLetter(folder);
+        _folder = PathInQuestions(folder);
         _room = new DiskRoom(folder);
     }
 
@@ -93,7 +95,7 @@ internal sealed class DriveConnection : IDisposable
 
         foreach (CancellationTokenSource question in _open.Values)
         {
-            question.Cancel();
+            Cancel(question);
         }
 
         _isReady.TrySetCanceled();
@@ -166,8 +168,17 @@ internal sealed class DriveConnection : IDisposable
         DriveConnection connection = From(info);
         Question question = new(info, 0, 0);
         PlaceholderIdentity? identity = IdentityOf(info);
-        string path = connection.Relative(info->NormalizedPath) ?? string.Empty;
+        string? path = connection.Relative(info->NormalizedPath);
         bool own = IsOwn(info);
+
+        if (path is null)
+        {
+            // An empty answer would show the folder as empty for good.
+            Logger.Warn("Windows asked about a folder outside the drive");
+            question.LeaveFolder(NTSTATUS.STATUS_CLOUD_FILE_UNSUCCESSFUL);
+            return;
+        }
+
         _ = Task.Run(() => connection.SendFolderAsync(question, identity, path, own));
     }
 
@@ -182,9 +193,16 @@ internal sealed class DriveConnection : IDisposable
         Question question = new(info, 0, 0);
         string? path = connection.Relative(info->NormalizedPath);
 
-        if (IsOwn(info) || path is null)
+        if (IsOwn(info))
         {
             question.AnswerDeletion(NTSTATUS.STATUS_SUCCESS);
+            return;
+        }
+
+        if (path is null)
+        {
+            Logger.Warn("Windows asked about deleting something outside the drive");
+            question.AnswerDeletion(NTSTATUS.STATUS_CLOUD_FILE_ACCESS_DENIED);
             return;
         }
 
@@ -387,15 +405,20 @@ internal sealed class DriveConnection : IDisposable
         {
             if (question.Transfer == transfer && isMeant(question))
             {
-                try
-                {
-                    stop.Cancel();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // Answered at the same moment.
-                }
+                Cancel(stop);
             }
+        }
+    }
+
+    private static void Cancel(CancellationTokenSource question)
+    {
+        try
+        {
+            question.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Answered at the same moment.
         }
     }
 
@@ -443,6 +466,15 @@ internal sealed class DriveConnection : IDisposable
         string rest = full[_folder.Length..];
         return rest.Length == 0 ? rest : rest[0] == '\\' ? rest[1..] : null;
     }
+
+    /// <summary>
+    /// The path by which Windows' questions name a drive. They follow no links, so a drive that is kept behind one has
+    /// another path there. Only the folder around the drive is asked: its own must not be opened before it is connected.
+    /// </summary>
+    private static string PathInQuestions(string folder) =>
+        Path.GetDirectoryName(folder) is { } around && WindowsDisk.PathOnDisk(around) is { } real
+            ? $@"{real.TrimEnd('\\')}\{Path.GetFileName(folder)}"
+            : WithoutDriveLetter(folder);
 
     private static string WithoutDriveLetter(string path)
     {

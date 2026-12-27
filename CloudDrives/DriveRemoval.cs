@@ -19,8 +19,8 @@ internal static class DriveRemoval
     /// <param name="accountId">The account it belongs to.</param>
     /// <param name="key">Which of the account's drives it is.</param>
     /// <param name="state">What is remembered about the account.</param>
-    /// <param name="keepDownloaded">Whether files that were downloaded stay as well, as ordinary files.</param>
-    public static void Remove(string accountId, string key, StateDatabase state, bool keepDownloaded = false)
+    /// <param name="downloaded">What happens to files that were downloaded.</param>
+    public static void Remove(string accountId, string key, StateDatabase state, DownloadedFiles downloaded = DownloadedFiles.Delete)
     {
         string id = SyncRoots.IdFor(accountId, key);
 
@@ -29,7 +29,7 @@ internal static class DriveRemoval
         if (SyncRoots.GetAll().FirstOrDefault(root => root.Id == id) is { } registered)
         {
             folder = registered.Folder;
-            Remove(registered, keepDownloaded);
+            Remove(registered, downloaded);
         }
 
         state.RemoveMirrors(key);
@@ -67,6 +67,33 @@ internal static class DriveRemoval
         }
     }
 
+    /// <summary>
+    /// Drops what is only online in a library, and finds what of the rest can go to the recycle bin. Nothing of a library
+    /// that cannot be looked through goes there. That must not keep the other libraries, or the drive, from being taken away.
+    /// </summary>
+    private static IReadOnlyList<Recyclable> FindToRecycle(string path)
+    {
+        try
+        {
+            string libraryId = LibraryOf(path);
+            FolderProtection.Clear(path);
+
+            if (LeftBehind.Clear(path, libraryId, keepDownloaded: true))
+            {
+                return [];
+            }
+
+            // Looked at before the check, so that whatever changes from here on is noticed by one of the two.
+            FolderContents before = FolderContents.Of(path);
+            return [.. LeftBehind.FindDownloaded(path, libraryId).Select(found => new Recyclable(found, before.Below(found)))];
+        }
+        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        {
+            Logger.Warn(e, "A removed library could not be looked through, so what is left of it stays");
+            return [];
+        }
+    }
+
     /// <summary>The library that a folder in a drive belongs to, or nothing for one that belongs to none.</summary>
     private static string LibraryOf(string path)
     {
@@ -88,8 +115,40 @@ internal static class DriveRemoval
         }
     }
 
-    private static void Remove(RegisteredRoot registered, bool keepDownloaded)
+    /// <summary>Something that is to go to the recycle bin once Windows no longer knows the drive.</summary>
+    /// <param name="Path">The file or folder.</param>
+    /// <param name="Contents">What it held when it was found to be the same as on the server.</param>
+    private sealed record Recyclable(string Path, FolderContents Contents)
     {
+        /// <summary>
+        /// Whether nobody changed or added anything since. People can go on working in a drive while it is taken away, and
+        /// what they save then is nowhere else.
+        /// </summary>
+        public bool IsAsBefore()
+        {
+            try
+            {
+                bool isSame = FolderContents.Of(Path).IsSameAs(Contents);
+
+                if (!isSame)
+                {
+                    Logger.Info("Something was changed while its drive was taken away, and stays");
+                }
+
+                return isSame;
+            }
+            catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+            {
+                Logger.Info("Something could not be looked at again, and stays: {0}", e.Message);
+                return false;
+            }
+        }
+    }
+
+    private static void Remove(RegisteredRoot registered, DownloadedFiles downloaded)
+    {
+        List<Recyclable> toRecycle = [];
+
         if (Directory.Exists(registered.Folder))
         {
             // Windows refuses to list a drive that was registered and never connected, as when the app was stopped in between.
@@ -97,11 +156,20 @@ internal static class DriveRemoval
 
             foreach (string library in Directory.EnumerateDirectories(registered.Folder).ToArray())
             {
-                RemoveLibrary(library, keepDownloaded);
+                if (downloaded == DownloadedFiles.Recycle)
+                {
+                    toRecycle.AddRange(FindToRecycle(library));
+                }
+
+                RemoveLibrary(library, keepDownloaded: downloaded != DownloadedFiles.Delete);
             }
         }
 
         SyncRoots.Unregister(registered.Id);
+
+        // Only now are they ordinary files. If the app is stopped before this, or the bin refuses them, they stay in the
+        // drive's old folder, and the app says so.
+        RecycleBin.Take([.. toRecycle.Where(item => item.IsAsBefore()).Select(item => item.Path)]);
 
         if (Directory.Exists(registered.Folder))
         {

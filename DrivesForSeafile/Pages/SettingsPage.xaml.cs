@@ -125,14 +125,14 @@ public sealed partial class SettingsPage : Page
     private async void RemoveDrives_Click(object sender, RoutedEventArgs e)
     {
         if (SettingsWindow.Instance is not { } window
-            || await RemovalDialog.AskAsync(window, UiText.Get("uninstall.question"), UiText.Get("uninstall.text"), UiText.Get("uninstall.confirm")) is not { } keepDownloaded)
+            || await RemovalDialog.AskAsync(window, UiText.Get("uninstall.question"), UiText.Get("uninstall.text"), UiText.Get("uninstall.confirm")) is not { } downloaded)
         {
             return;
         }
 
         await WorkAsync(async () =>
         {
-            await RemovalDialog.TellWhatIsLeftAsync(window, await _accounts.RemoveAllAsync(keepDownloaded));
+            await RemovalDialog.TellWhatIsLeftAsync(window, await _accounts.RemoveAllAsync(downloaded));
 
             if (await ConfirmDialog.ConfirmAsync(window, UiText.Get("uninstall.done-title"), UiText.Get("uninstall.done"), UiText.Get("uninstall.open"), UiText.Get("removal.left-close")))
             {

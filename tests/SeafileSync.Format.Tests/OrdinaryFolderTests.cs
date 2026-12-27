@@ -29,7 +29,10 @@ internal static class OrdinaryFolderTests
         ("another folder in the place of the one that was chosen is left alone", LeavesReplacedFolder),
         ("a full disk stops downloads and damages nothing", StopsAtFullDisk),
         ("downloads that were cut short are cleared away and made again", ClearsCutShortDownloads),
+        ("a file that is open and may have changed is not deleted because it was deleted on the server", KeepsWhatCannotBeCompared),
         ("a download that arrives damaged is never put in place", RefusesDamagedDownload),
+        ("a file whose download failed once is asked for again at once, and after that is left alone", AsksForAnotherRoundOnce),
+        ("a file arrives although its folder was deleted and made again during the download", DownloadsIntoFolderMadeAgain),
         ("a file that changes just before a new version arrives is kept", KeepsChangeBeforeReplacing),
         ("one file under two names stays one file and is sent once each", FollowsHardLinks),
         ("nothing is put into the folder that a link leads to", NeverWritesThroughLinks),
@@ -537,6 +540,32 @@ internal static class OrdinaryFolderTests
         await pc.CheckSameAsync();
     }
 
+    /// <summary>
+    /// Another name is a change to the disk, also when the file has its old one again. What is in it tells that nothing
+    /// changed, but not while a program keeps others from reading it. Then it stays, on both sides.
+    /// </summary>
+    private static async Task KeepsWhatCannotBeCompared()
+    {
+        foreach (bool isOpen in new[] { false, true })
+        {
+            using Computer pc = await WithFilesAsync(("a.txt", "a"), ("b.txt", "b"));
+            pc.Folder.MoveTo("a.txt", "A.txt");
+            pc.Folder.MoveTo("A.txt", "a.txt");
+            pc.Server.Edit(all => all.Remove("a.txt"));
+
+            if (isOpen)
+            {
+                pc.Folder.InUse.Add("a.txt");
+            }
+
+            await pc.SyncAsync();
+            pc.Folder.InUse.Clear();
+            await pc.SyncUntilCompleteAsync([]);
+            await pc.CheckSameAsync();
+            Harness.Same(isOpen ? ["a.txt = a", "b.txt = b"] : ["b.txt = b"], pc.Server.Shown, $"the server, with the file {(isOpen ? "open" : "closed")}");
+        }
+    }
+
     private static async Task RefusesDamagedDownload()
     {
         using Computer pc = await WithFilesAsync(("a.txt", "a"));
@@ -552,6 +581,55 @@ internal static class OrdinaryFolderTests
         Harness.Same(["a.txt = a"], pc.Folder.Shown, "this computer, before it is tried again");
         pc.Wait(TimeSpan.FromMinutes(11));
         await pc.SyncUntilCompleteAsync([]);
+        await pc.CheckSameAsync();
+    }
+
+    /// <summary>With nothing else arriving, only the failed file itself can bring about the round that tries it again.</summary>
+    private static async Task AsksForAnotherRoundOnce()
+    {
+        using Computer pc = await WithFilesAsync(("a.txt", "a"));
+        pc.Server.DamagesBlocks = true;
+        pc.Server.Edit(all => all["b.txt"] = "b");
+        int asked = 0;
+        pc.OrdinaryFolder.Downloads.Arrived += () => asked++;
+
+        for (int round = 1; round <= 5; round++)
+        {
+            // In between, the server is in trouble for a while, but only once files are asked for.
+            bool isInTrouble = round is 2 or 3;
+            bool wasInTrouble = false;
+            pc.Server.BeforeContents = () => wasInTrouble = pc.Server.IsOffline = isInTrouble;
+            await pc.SyncOnceAsync();
+            await pc.OrdinaryFolder.Downloads.WhenIdleAsync();
+            pc.Server.IsOffline = false;
+            Harness.Equal(isInTrouble, wasInTrouble, $"trouble in round {round}");
+            Harness.Equal(1, asked, $"rounds asked for after round {round}");
+        }
+
+        Harness.Equal(1, pc.OrdinaryFolder.Downloads.Failed, "files that are left alone");
+    }
+
+    private static async Task DownloadsIntoFolderMadeAgain()
+    {
+        using Computer pc = await WithFilesAsync(("F/a.txt", "a"), ("b.txt", "b"));
+        pc.Server.Edit(all => all["F/new.txt"] = "n");
+        pc.Server.BeforeContents = () =>
+        {
+            // The folder goes away once a part of the file could be in it.
+            if (pc.Real.Downloads.Count > 0)
+            {
+                pc.Server.BeforeContents = null;
+                pc.Folder.Delete("F");
+                pc.Folder.MakeFolder("F");
+                pc.Folder.Write("F/a.txt", "a");
+            }
+        };
+        await RoundsAsync(pc);
+        Harness.Check(pc.Server.BeforeContents is null, "the folder to have been made again during the download");
+        Harness.Equal(0, pc.OrdinaryFolder.Downloads.Failed, "files that are left alone for a while");
+        pc.Server.BeforeContents = null;
+        await pc.SyncUntilCompleteAsync([]);
+        Harness.Same(["F = folder", "F/a.txt = a", "F/new.txt = n", "b.txt = b"], pc.Folder.Shown, "this computer");
         await pc.CheckSameAsync();
     }
 

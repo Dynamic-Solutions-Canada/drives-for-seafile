@@ -13,6 +13,7 @@ internal static class UnsentTests
         ("every kind of change is listed until the server has it", ListsEveryChange),
         ("the list says why something waits", SaysWhy),
         ("the list says what is being sent at the moment", SaysWhatIsBeingSent),
+        ("nothing is listed as in use because of a round that was stopped", ForgetsStoppedRound),
         ("changes stay listed while the server cannot be reached and after a restart", KeepsThemWhileOffline),
         ("deletions that need an answer are listed as such", ListsHeldDeletions),
         ("a folder that cannot be looked into is listed", ListsUnreadableFolder),
@@ -79,6 +80,22 @@ internal static class UnsentTests
         await pc.SyncAsync();
         Harness.Same(["new.txt Added Sending"], during.Select(Describe), "the list while the file is on its way");
         await ListIsAsync(pc, []);
+    }
+
+    /// <summary>
+    /// A pause can stop a round just after a program wrote a file. Nobody looks at the file again until the pause ends, so it
+    /// would say for all that time that a program is using it.
+    /// </summary>
+    private static async Task ForgetsStoppedRound()
+    {
+        using Computer pc = await StartAsync();
+        using CancellationTokenSource stop = new();
+        pc.Folder.Write("new.txt", "n");
+        pc.Folder.Write("a open.txt", "o");
+        pc.Folder.InUse.Add("a open.txt");
+        pc.Server.BeforeNextBlock = stop.Cancel;
+        await Harness.FailsAsync<OperationCanceledException>(() => pc.Sync.RunAsync(null, stop.Token), "the round that is stopped");
+        await ListIsAsync(pc, ["a open.txt Added InLine", "new.txt Added InLine"]);
     }
 
     private static async Task KeepsThemWhileOffline()

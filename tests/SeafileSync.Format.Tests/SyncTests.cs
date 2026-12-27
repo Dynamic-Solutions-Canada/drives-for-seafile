@@ -32,7 +32,7 @@ internal static class SyncTests
         ("folders moved into each other on both sides end up somewhere", SettlesFoldersMovedIntoEachOther),
         ("a folder named like a file on the server is kept once", KeepsFolderNamedLikeFile),
         ("the second copy of an open file is renamed once it is closed", RenamesCopyLater),
-        ("a second copy can take the name of a deleted one that is still open here", ReplacesOldCopy),
+        ("a second copy and a new file get past a deleted copy that is still open here", ReplacesOldCopy),
         ("what cannot be shown here is not taken for deleted", KeepsRefusedItems),
         ("a file that cannot be read holds nothing else up", PassesOverUnreadableFile),
         ("a file that is open is saved once it is closed", WaitsForOpenFile),
@@ -460,9 +460,13 @@ internal static class SyncTests
             all.Remove(copy);
         });
         Harness.Check(!(await pc.SyncAsync()).IsComplete, "the deletion to be waiting");
+
+        // Someone else uses the name of the deleted one meanwhile.
+        pc.Server.Edit(all => all[copy] = "new");
+        Harness.Check(!(await pc.SyncAsync()).IsComplete, "the new file to be waiting for its place");
         pc.Folder.InUse.Clear();
         await pc.SyncUntilCompleteAsync([]);
-        Harness.Same(["a = theirs", $"{copy} = mine"], pc.Server.Shown, "the server");
+        Harness.Same(["a = theirs", $"a (SFConflict Test PC {Computer.TimeInNames} 2) = mine", $"{copy} = new"], pc.Server.Shown, "the server");
         await pc.CheckSameAsync();
     }
 

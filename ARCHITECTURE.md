@@ -85,7 +85,7 @@ Only servers of the Professional edition have them. `RulesWatch` asks every 30 s
 - **A folder that nobody opened is not empty.** Windows does not know yet what is in it, so it lets any program remove it as if it were empty. Such a folder is shown again, unless Explorer deleted it: Explorer warns the person first, and is recognised by how it tries, takes back and repeats the deletion.
 - **A folder on its way to another library holds up the library it leaves,** until everything in it that nobody opened is listed at its new place. Otherwise the first library could forget what was in it before the second one knows.
 - **Libraries that may only be read refuse changes at once.** Windows itself does that (`FolderProtection`), so a program is told while saving rather than later. Loose files at the top of a drive, and deleting or renaming a library's own folder, are refused the same way.
-- **Taking a drive away keeps what was not sent.** The last changes are sent first, and files that exist only here stay behind in an ordinary folder.
+- **Taking a drive away keeps what was not sent.** The last changes are sent first, and files that exist only here stay behind in an ordinary folder. Downloaded files go to the recycle bin when a drive is turned off or an account signs out, unless the person keeps them. Each library is one item there, except when unsent files stay in it. What was changed while the drive was being taken away stays too (`FolderContents`).
 - **A library that is missing from a list is not a deleted library.** Its folder is taken away only after the server, asked about that library alone, says for a minute that it is gone. When all libraries are gone at once, nothing is taken away.
 - **A folder counts as complete only while it is.** Before the first file is taken out of it, it is remembered as incomplete, so that it is compared again whatever happens in between.
 - **A drive that Windows no longer has is not a deletion.** Other programs can take it away, and everything that was only online then vanishes here. The app looks first whether the drive is still registered.
@@ -119,6 +119,7 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Sidebar entries, not drive letters | Windows gives letters only to disks and network drives, and there are few to go around |
 | Synced folders are kept in place with everything downloaded, and are apart from drives | Programs that work in Documents or on the Desktop expect ordinary files |
 | Desktop, Documents, Pictures, Videos and Music are suggested, and any folder can be synced with any library or folder in one | The usual ones take one click, and nobody is limited to them |
+| A program that opens an online file waits until all of it is here | Windows can also hand over each part as it arrives, so that a video starts at once. But it then says now and then that the file ends where the next part is still on its way, and a program that saves what it read cuts the file short |
 | Portable code apart from Windows code | The rules about files are the part that must not go wrong, and this way each has a test that runs in seconds |
 | Seafile's own sync code is not used | It is under the GPL and this app is not. [docs/protocol.md](docs/protocol.md) describes what was learned about the requests |
 
@@ -154,6 +155,7 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Sending the last changes before a drive is taken away | 60 seconds | What was not sent stays on this PC |
 | Looking for new libraries, and noticing that the server ended a sign-in | every 5 minutes, or at once from the tray menu | |
 | Server cannot be reached | tried again after 30, 60, 120 and then every 300 seconds | The tray icon fades. Downloaded files keep working |
+| An account that could not be opened, because its data is in use or damaged | tried again every 30 seconds | The settings window says so, and the other accounts go on |
 | Nothing moves in the middle of an upload | 60 seconds, and 3 minutes for the answer once everything was sent | It is tried again. A slow line that goes on is never cut off |
 | States of a library looked back through, to tell a server that was put back from a backup | 200, and as many from before the last one seen once 50 in a row look older | Beyond that the app takes the server's word |
 | How far ahead another computer's clock may have been | 90 days | A new state is dated after the one it follows. With more, this computer's own time counts |
@@ -162,14 +164,15 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Listing a folder | 50 seconds | The same. Windows itself gives up after 60 |
 | Files downloading at once for "always keep on this device" | 3 | |
 | Files downloading at once into a synced folder | 4, those of 8 MB or more one at a time | |
-| A file that could not be downloaded into a synced folder | tried again after 10 minutes, or at once from the tray menu | It is counted as waiting |
+| Renaming or moving a synced folder while a file is being downloaded into it | not possible until that file is there | Windows says that the folder is in use. A large file can take minutes |
+| A file that could not be downloaded into a synced folder | tried again at once. After two failures in a row, 10 minutes later, or at once from the tray menu | It is counted as waiting |
 | Folders that can be synced | on an NTFS disk that stays in the PC; not a whole disk, the whole user folder, folders of Windows or programs, or one that a cloud program has | The app says why, and lets another be chosen |
 | `seafile-ignore.txt` | read up to 256 KB | A longer one is not used, and nothing is left out |
-| Downloaded blocks kept in memory | 64 MB | |
+| Downloaded blocks kept in memory | 64 MB, until none was read for a minute | What .NET holds beyond that goes back to Windows once the app is quiet for a minute (`QuietMemory`) |
 
 There is no limit on the disk space that opened files use. Windows can free it from files that have not been used for a while, except those marked "always keep on this device".
 
-Files and folders that are only online do not go to the recycle bin when they are deleted. Explorer says so and asks first. The library's trash on the server still has them.
+Files and folders that are only online do not go to the recycle bin when they are deleted. Explorer says so and asks first. The library's trash on the server still has them. The bin also has a limit that Windows sets for each disk: downloaded files of a removed drive that do not fit are deleted for good, which loses nothing, because the server has them. Their space on the disk is free only once the bin is emptied. Drives that move to another place, or that the account lost, do not use the bin.
 
 ## Where data is
 
@@ -177,6 +180,7 @@ Files and folders that are only online do not go to the recycle bin when they ar
 | --- | --- | --- |
 | `%AppData%\DrivesForSeafile\settings.json` | Settings: language, theme, window position, until when syncing is paused, and whether to use metered connections, send program shortcuts and send `.tmp` files | With the app |
 | `%AppData%\DrivesForSeafile\protected-accounts.dat` | Accounts: server, name, sign-in token, which drives are on, which folders are synced. Encrypted for the Windows user. The password is never kept | With the app |
+| `%AppData%\DrivesForSeafile\protected-accounts.dat.bad` | The same file as it was, if it could not be read and an account was added after that | With the app |
 | `%AppData%\DrivesForSeafile\state-<account>.db` | The synced tree of every library, folder listings, and library tokens, the last encrypted for the Windows user | When signing out, and with the app |
 | `%AppData%\DrivesForSeafile\logs*` | Logs. Never a password or token; the details of an error can name a file | With the app |
 | `%UserProfile%\Seafile Drives\<drive>\`, or the same in a folder that the person chose | The drives' files. Those not downloaded take no space | When the drive is turned off or signed out of, except files that never reached the server. Uninstalling removes what was not downloaded and Windows leaves the rest |
@@ -187,7 +191,7 @@ Windows redirects `%AppData%` for a packaged app to a folder of the package's ow
 How drives are placed and taken away:
 
 - The person chooses the folder in Settings, on an NTFS disk that stays in the PC and outside OneDrive and programs like it. Moving the drives makes them anew, so what was downloaded downloads again. A drive with unsent files stays where it is.
-- "Remove drives and files" in Settings signs out of every account and asks whether downloaded files go as well. It is in the app because Windows gives a packaged app no known chance to ask while it is uninstalled. Signing out of one account asks the same.
+- "Remove drives and files" in Settings signs out of every account and asks whether downloaded files go to the recycle bin or stay. It is in the app because Windows gives a packaged app no known chance to ask while it is uninstalled. Signing out of one account asks the same.
 - A folder with something in it that the app knows nothing about is never used for a drive, as after an earlier installation. The app names it and waits until it is moved or deleted, which it notices within half a minute.
 
 ## What comes next

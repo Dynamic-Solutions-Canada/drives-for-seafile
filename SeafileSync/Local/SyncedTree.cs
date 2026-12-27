@@ -36,6 +36,18 @@ public enum ItemMark
 
     /// <summary>For the top folder: the server was put back to an earlier state, and not everything was compared with that yet.</summary>
     PutBack = 5,
+
+    /// <summary>
+    /// For a folder: it is being listed for the first time. What is in it is known already, but whoever looks into it may
+    /// not see all of it yet.
+    /// </summary>
+    BeingListed = 6,
+
+    /// <summary>
+    /// It was deleted on the server while it had another name or place here, so it stayed. It is a file of its own from then
+    /// on, and never an old version of another one that has its name.
+    /// </summary>
+    Outlived = 7,
 }
 
 /// <summary>
@@ -241,6 +253,30 @@ public sealed class SyncedTree
         }
 
         _file.Execute("DELETE FROM synced_items WHERE key = $key", ("$key", key));
+    });
+
+    /// <summary>
+    /// Forgets everything else that is known under the names of these items. A folder on the server has one item of a name, so
+    /// two that stand for it are the same one, which was not recognised here. Were the other kept, it would count as deleted
+    /// here, and be deleted on the server together with what is known by the new key.
+    /// </summary>
+    /// <param name="items">What the server is known to have.</param>
+    public void RemoveNamesakes(IReadOnlyCollection<SyncedItem> items) => InTransaction(() =>
+    {
+        foreach (IGrouping<long, SyncedItem> folder in items.GroupBy(item => item.Parent))
+        {
+            Dictionary<string, long> keys = [];
+
+            foreach (SyncedItem item in folder)
+            {
+                keys[item.Name] = item.Key;
+            }
+
+            foreach (SyncedItem other in ChildrenOf(folder.Key).Where(child => keys.TryGetValue(child.Name, out long key) && key != child.Key))
+            {
+                Remove(other.Key);
+            }
+        }
     });
 
     /// <summary>Puts these in place of everything known about a folder's contents.</summary>

@@ -6,6 +6,12 @@ public interface IPrograms
     /// <summary>How much room is said to be left on the disk, in bytes. Null for as much as there is.</summary>
     long? FreeSpace { get; }
 
+    /// <summary>
+    /// Held while the app changes something. Windows keeps programs away from a file from the moment the app looks at it until
+    /// it is changed. Linux does not, so there a program that works beside the app holds this for each of its own changes.
+    /// </summary>
+    Lock AtOnce { get; }
+
     /// <summary>Whether a program has a file open for writing.</summary>
     bool IsInUse(string path);
 

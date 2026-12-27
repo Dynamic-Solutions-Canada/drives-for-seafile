@@ -13,6 +13,9 @@ namespace SeafileSync.Sync;
 /// <param name="MovedFolders">Whether folders have other paths than before.</param>
 internal sealed record PullResult(int Made, int Waiting, bool MovedFolders)
 {
+    /// <summary>The paths of folders that got a file from another folder.</summary>
+    public IReadOnlyCollection<string> MovedInto { get; init; } = [];
+
     /// <summary>How many files are still to be downloaded before they can be put in place.</summary>
     public int Coming { get; init; }
 
@@ -69,6 +72,9 @@ internal sealed class Puller(
     private HashSet<long> _onTheirWay = [];
 
     private bool _movedFolders;
+
+    /// <summary>The keys of folders that got a file from another folder.</summary>
+    private readonly HashSet<long> _movedInto = [];
     private int _coming;
     private int _heldRemovals;
 
@@ -115,7 +121,12 @@ internal sealed class Puller(
         Complete();
         local.Finish(_touched);
         removals?.Pass(_removedFiles);
-        return new PullResult(made, waiting, _movedFolders) { Coming = _coming, HeldRemovals = _heldRemovals };
+        return new PullResult(made, waiting, _movedFolders)
+        {
+            MovedInto = [.. _movedInto.Select(synced.PathOf).OfType<string>()],
+            Coming = _coming,
+            HeldRemovals = _heldRemovals,
+        };
     }
 
     /// <summary>
@@ -362,15 +373,25 @@ internal sealed class Puller(
 
     private Outcome Move(ItemMoved moved)
     {
-        SyncedItem after = moved.Item with { Parent = moved.ToFolder, Entry = moved.After };
+        SyncedItem wanted = moved.Item with { Parent = moved.ToFolder, Entry = moved.After };
+
+        // Another date is a change of its own, made once the move is written down. If a program opens the file in between, only
+        // the date has to wait. The file would otherwise be looked for in its old place from then on.
+        SyncedItem after = wanted.IsFolder ? wanted : wanted with { Entry = wanted.Entry with { Modified = moved.Item.Entry.Modified } };
 
         if (!Uncross(after) || !MoveHere(after))
         {
             return scan.PathOf(moved.ToFolder) is { } folder ? OutcomeWhenTaken(LibraryTree.Join(folder, after.Name)) : Outcome.Waiting;
         }
 
-        synced.Save(WithoutId(after, _compared.ContainsKey(after.Key)));
-        return Outcome.Done;
+        synced.InTransaction(() =>
+        {
+            // The folder it leaves can be one that is about to be removed. Should that be interrupted and the folder come back
+            // on the server, it must not pass for the same, or the item would stay missing in it.
+            synced.MarkIncomplete(moved.Item.Parent);
+            synced.Save(WithoutId(after, _compared.ContainsKey(after.Key)));
+        });
+        return after == wanted ? Outcome.Done : Change(new ItemChanged(after, wanted.Entry));
     }
 
     /// <summary>A folder's record, saying that it does not match the server when what is in it is still to be compared.</summary>
@@ -399,6 +420,7 @@ internal sealed class Puller(
             {
                 scan.Moved(after);
                 _movedFolders |= after.IsFolder;
+                _movedInto.Add(after.Parent);
                 return true;
             }
 
@@ -500,7 +522,15 @@ internal sealed class Puller(
 
         if (scan.PathOf(item.Key) is not { } path || isMoved || here is { IsChanged: true } or { Item.Kind: LocalKind.Link })
         {
-            synced.Remove(item.Key);
+            synced.InTransaction(() =>
+            {
+                if (isMoved)
+                {
+                    NoteOutlived(item);
+                }
+
+                synced.Remove(item.Key);
+            });
             return Outcome.Done;
         }
 
@@ -540,6 +570,23 @@ internal sealed class Puller(
         _removedFiles += item.IsFolder || _isAgreed ? 0 : 1;
         synced.Remove(item.Key);
         return Outcome.Done;
+    }
+
+    /// <summary>
+    /// Notes that something stays although the server deleted it, because it had another name or place here. Without this,
+    /// its files would pass for old versions of others that have their names by now, and be replaced by them.
+    /// </summary>
+    private void NoteOutlived(SyncedItem item)
+    {
+        if (!item.IsFolder)
+        {
+            synced.Mark(item.Key, ItemMark.Outlived);
+        }
+
+        foreach (SyncedItem child in item.IsFolder ? synced.ChildrenOf(item.Key) : [])
+        {
+            NoteOutlived(child);
+        }
     }
 
     /// <summary>Records which folders now match the server, leaving out those around something that does not.</summary>

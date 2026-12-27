@@ -113,18 +113,11 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
     public async Task SetAsync(IReadOnlyCollection<Library> wanted, IReadOnlySet<string> uncertain)
     {
         Library[] supported = [.. wanted.Where(library => library.IsSupported)];
+        HashSet<string> supportedIds = [.. supported.Select(library => library.Id)];
         Dictionary<string, LibraryFolder> current = _libraries.Values.ToDictionary(library => library.LibraryId);
-        Dictionary<string, string> names = FindFolders();
-
-        foreach (LibraryFolder library in current.Values)
-        {
-            names[library.LibraryId] = library.Name;
-        }
-
-        IReadOnlyDictionary<string, string> assigned = FolderNames.Assign(supported, names);
         Dictionary<string, LibraryFolder> next = new(StringComparer.OrdinalIgnoreCase);
 
-        foreach (LibraryFolder unlisted in current.Values.Where(library => !assigned.ContainsKey(library.LibraryId)))
+        foreach (LibraryFolder unlisted in current.Values.Where(library => !supportedIds.Contains(library.LibraryId)))
         {
             if (uncertain.Contains(unlisted.LibraryId))
             {
@@ -136,7 +129,18 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
             }
         }
 
-        foreach (Library library in supported)
+        // Only now, because what was just taken away can have left files behind, whose folder is not for another library.
+        Dictionary<string, string> names = FindFolders();
+
+        foreach (LibraryFolder library in current.Values.Where(library => supportedIds.Contains(library.LibraryId)).Concat(next.Values))
+        {
+            names[library.LibraryId] = library.Name;
+        }
+
+        IReadOnlyDictionary<string, string> assigned = FolderNames.Assign(supported, names);
+
+        // Those that are shown come first. One that was renamed leaves its old name to a new one, but not before its folder did.
+        foreach (Library library in supported.OrderBy(library => !current.ContainsKey(library.Id)))
         {
             string name = assigned[library.Id];
 
@@ -268,7 +272,7 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
         foreach (ListedItem item in ListedItem.In(folder).Where(item => item is { Kind: LocalKind.Folder, IsPlaceholder: true }))
         {
-            if (LibraryOf(Path.Combine(folder, item.Name)) is { } libraryId)
+            if (!IsRefused(item.Name, out string? libraryId) && libraryId is not null)
             {
                 found[libraryId] = item.Name;
             }
@@ -293,6 +297,14 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
             if (Directory.Exists(path))
             {
+                if (LibraryOf(path) is { } owner && owner != library.Id)
+                {
+                    // Taking it would send the files of one library to another. That one is about to leave, or a program
+                    // has something in it open, so this one is shown later.
+                    Logger.Info("A library's folder still belongs to another library");
+                    return null;
+                }
+
                 Adopt(name, library.Id);
             }
             else

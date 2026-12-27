@@ -1,3 +1,4 @@
+using CloudDrives;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using WinUIAppKit;
@@ -17,8 +18,8 @@ internal static class RemovalDialog
     /// <param name="title">The question.</param>
     /// <param name="text">What will happen.</param>
     /// <param name="confirm">What the button that goes ahead says.</param>
-    /// <returns>Whether to keep the downloaded files, or null when nothing is to happen.</returns>
-    public static async Task<bool?> AskAsync(Window window, string title, string text, string confirm)
+    /// <returns>What is to happen to the downloaded files, or null when nothing is to happen.</returns>
+    public static async Task<DownloadedFiles?> AskAsync(Window window, string title, string text, string confirm)
     {
         if (_isOpen || window.Content is not FrameworkElement { XamlRoot: not null } root)
         {
@@ -28,7 +29,7 @@ internal static class RemovalDialog
         RadioButtons files = new()
         {
             Header = UiText.Get("removal.files"),
-            ItemsSource = new[] { UiText.Get("removal.delete"), UiText.Get("removal.keep") },
+            ItemsSource = new[] { UiText.Get("removal.recycle"), UiText.Get("removal.keep") },
             SelectedIndex = 0,
         };
 
@@ -58,7 +59,7 @@ internal static class RemovalDialog
 
         try
         {
-            return await dialog.ShowAsync() == ContentDialogResult.Primary ? files.SelectedIndex == 1 : null;
+            return await dialog.ShowAsync() == ContentDialogResult.Primary ? files.SelectedIndex == 1 ? DownloadedFiles.Keep : DownloadedFiles.Recycle : null;
         }
         finally
         {

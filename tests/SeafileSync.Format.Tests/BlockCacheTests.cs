@@ -11,6 +11,8 @@ internal static class BlockCacheTests
         ("a failed download is tried again by the next reader", RetriesFailures),
         ("a download stops only when nobody is waiting for it", StopsWhenAbandoned),
         ("many readers at once with little room", SurvivesPressure),
+        ("blocks that nobody reads any more are given back", ForgetsWhenIdle),
+        ("memory from moving files goes back to the computer", GivesMemoryBack),
     ];
 
     private static async Task SharesDownloads()
@@ -107,5 +109,59 @@ internal static class BlockCacheTests
             byte[] block = await cache.GetAsync($"block {i * 7919 % 6}", Download, cancellation);
             Harness.Equal(10, block.Length, "length");
         });
+    }
+
+    private static async Task ForgetsWhenIdle()
+    {
+        int downloads = 0;
+        BlockCache cache = new(100, TimeSpan.FromMilliseconds(400));
+
+        Task<byte[]> Download(string id, CancellationToken cancellation)
+        {
+            Interlocked.Increment(ref downloads);
+            return Task.FromResult(new byte[10]);
+        }
+
+        async Task WaitUntilEmptyAsync()
+        {
+            for (int i = 0; i < 100 && cache.Size > 0; i++)
+            {
+                await Task.Delay(50);
+            }
+
+            Harness.Equal(0L, cache.Size, "bytes kept");
+        }
+
+        await cache.GetAsync("a", Download, CancellationToken.None);
+        await cache.GetAsync("b", Download, CancellationToken.None);
+        await cache.GetAsync("a", Download, CancellationToken.None);
+        Harness.Equal(2, downloads, "downloads while in use");
+        Harness.Equal(20L, cache.Size, "bytes kept while in use");
+        await WaitUntilEmptyAsync();
+
+        // It has to work a second time, because the app runs for weeks.
+        byte[] again = await cache.GetAsync("a", Download, CancellationToken.None);
+        Harness.Equal(10, again.Length, "length");
+        Harness.Equal(3, downloads, "downloads after the pause");
+        await WaitUntilEmptyAsync();
+    }
+
+    private static async Task GivesMemoryBack()
+    {
+        BlockCache cache = new(keepFor: TimeSpan.FromMilliseconds(200));
+
+        for (int i = 0; i < 8; i++)
+        {
+            await cache.GetAsync($"{i}", (_, _) => Task.FromResult(new byte[8 * 1024 * 1024]), CancellationToken.None);
+        }
+
+        for (int i = 0; i < 100 && cache.Size > 0; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        Harness.Check(QuietMemory.GiveBack(), "a clean-up after moving 64 MB");
+        long held = GC.GetGCMemoryInfo(GCKind.Any).TotalCommittedBytes / (1024 * 1024);
+        Harness.Check(held < 48, $"less than 48 MB to be held afterwards, not {held}");
     }
 }

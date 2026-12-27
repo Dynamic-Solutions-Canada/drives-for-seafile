@@ -1,3 +1,4 @@
+using System.IO;
 using System.Security.Cryptography;
 using DrivesForSeafile.Classes;
 using WinUIAppKit.Settings;
@@ -37,9 +38,9 @@ public sealed class AccountStore
 
     /// <summary>
     /// True when there is a file that could not be read, so accounts may be missing. The file is replaced only when the
-    /// person adds an account.
+    /// person adds an account, because it may well be readable the next time the app starts.
     /// </summary>
-    public bool IsUnreadable { get; }
+    public bool IsUnreadable { get; private set; }
 
     public string DeviceId => _saved.DeviceId;
 
@@ -68,6 +69,45 @@ public sealed class AccountStore
         Save();
     }
 
-    /// <summary>Saves changes made to the accounts themselves.</summary>
-    public void Save() => _store.Save(FileName, _saved);
+    /// <summary>
+    /// Saves changes made to the accounts themselves. A file that could not be read stays as it is until there is an
+    /// account to save, and a copy of it is kept then.
+    /// </summary>
+    public void Save()
+    {
+        if (IsUnreadable)
+        {
+            if (_saved.Accounts.Count == 0)
+            {
+                Logger.Warn("Not saved, because the accounts that could not be read would be lost");
+                return;
+            }
+
+            KeepUnreadable();
+            IsUnreadable = false;
+        }
+
+        _store.Save(FileName, _saved);
+    }
+
+    /// <summary>
+    /// Whether an account is in the file. Saving only logs what goes wrong, and an account that is not in the file would
+    /// be gone after a restart.
+    /// </summary>
+    public bool IsSaved(SavedAccount account) =>
+        _store.Load<SavedAccounts>(FileName)?.Accounts.Any(saved => saved.Id == account.Id && saved.Token == account.Token) == true;
+
+    private void KeepUnreadable()
+    {
+        string path = _store.PathFor(FileName);
+
+        try
+        {
+            File.Copy(path, path + ".bad", overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warn(e, "The accounts that could not be read could not be copied");
+        }
+    }
 }

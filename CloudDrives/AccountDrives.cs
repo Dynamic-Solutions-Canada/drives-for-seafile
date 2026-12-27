@@ -449,15 +449,13 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>Takes away every drive of the account. Only while not running.</summary>
     /// <param name="accountId">The account.</param>
     /// <param name="state">What is remembered about it.</param>
-    /// <param name="keepDownloaded">
-    /// Whether files that were downloaded stay as ordinary files. Those that never reached the server do in any case.
-    /// </param>
+    /// <param name="downloaded">What happens to files that were downloaded. Those that never reached the server stay in any case.</param>
     /// <returns>The folders in which files are left.</returns>
-    public static IReadOnlyList<string> RemoveAll(string accountId, StateDatabase state, bool keepDownloaded = false)
+    public static IReadOnlyList<string> RemoveAll(string accountId, StateDatabase state, DownloadedFiles downloaded = DownloadedFiles.Delete)
     {
         foreach (string key in KnownKeys(accountId))
         {
-            DriveRemoval.Remove(accountId, key, state, keepDownloaded);
+            DriveRemoval.Remove(accountId, key, state, downloaded);
         }
 
         return [.. state.GetDriveFolders().Where(Directory.Exists)];
@@ -538,7 +536,20 @@ public sealed class AccountDrives : IAsyncDisposable
     /// <summary>Connects the drives of the last run, so that files on this computer open without the server.</summary>
     private async Task MountKnownAsync()
     {
-        foreach (RegisteredRoot root in SyncRoots.GetAll())
+        IReadOnlyList<RegisteredRoot> roots;
+
+        try
+        {
+            roots = [.. SyncRoots.GetAll()];
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Without this the account would do nothing until the next start.
+            Logger.Warn(e, "Windows did not say which drives there are");
+            return;
+        }
+
+        foreach (RegisteredRoot root in roots)
         {
             string key = KeyOf(_options.AccountId, root.Id);
 
@@ -755,7 +766,9 @@ public sealed class AccountDrives : IAsyncDisposable
             }
 
             _mounted.TryRemove(key, out _);
-            DriveRemoval.Remove(_options.AccountId, key, _state);
+
+            // A drive that the account lost goes like files that were deleted on the server.
+            DriveRemoval.Remove(_options.AccountId, key, _state, isTurnedOff ? DownloadedFiles.Recycle : DownloadedFiles.Delete);
             Changed?.Invoke();
         }
 

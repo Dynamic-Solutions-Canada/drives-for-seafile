@@ -18,6 +18,7 @@ internal static class AccountText
     {
         TrayState.NeedsAttention when accounts.Sessions.Any(session => session.Status == DrivesStatus.SignedOut) || accounts.IsUnreadable =>
             UiText.Get("status.sign-in-needed"),
+        TrayState.NeedsAttention when accounts.Unopened.Count > 0 => UiText.Get("status.account-not-opened"),
         TrayState.NeedsAttention when accounts.Sessions.Any(session => session.HeldDeletions.Any()) => UiText.Get("status.deletions-held"),
         TrayState.NeedsAttention when accounts.Sessions.Any(session => session.HasFolderQuestions) => UiText.Get("status.folder-question"),
         TrayState.NeedsAttention => UiText.Get("status.drive-not-shown"),
@@ -54,6 +55,7 @@ internal static class AccountText
         {
             UnsentReason.NeedsAnswer => "waiting.needs-answer",
             UnsentReason.NotAllowed => "waiting.not-allowed",
+            UnsentReason.UnusableName => "waiting.unusable-name",
             UnsentReason.NoSpace => "waiting.no-space",
             UnsentReason.InUse => "waiting.in-use",
             UnsentReason.Unreadable => "waiting.unreadable",

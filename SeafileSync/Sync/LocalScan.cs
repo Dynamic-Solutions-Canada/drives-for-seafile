@@ -84,6 +84,12 @@ internal sealed class LocalScan
         .. _unreadable,
     ];
 
+    /// <summary>
+    /// Whether a folder with something in it was renamed or moved here. What is known to have changed in it is known by its
+    /// old path, so only a look at everything finds that.
+    /// </summary>
+    public bool HasMovedFolders => _nodes.Any(node => node is { IsFolder: true, IsMoved: true, Item.IsListed: true });
+
     public bool HasChanges => _missing.Count > 0 || _nodes.Any(node => node.IsNew || node.IsMoved || node.IsChanged);
 
     /// <summary>Looks through the folder.</summary>
@@ -102,10 +108,10 @@ internal sealed class LocalScan
 
         scan.Walk(local, folders);
 
-        if (folders is not null && scan._missing.Count > 0)
+        if (folders is not null && (scan._missing.Count > 0 || scan.HasMovedFolders))
         {
             // Something is gone from one folder. Before that counts as a deletion, every other folder has to be
-            // looked at, because it may only have been moved there.
+            // looked at, because it may only have been moved there. The same goes for a folder with another name.
             scan = new LocalScan(synced, scan._rules);
             scan.Walk(local, null);
         }

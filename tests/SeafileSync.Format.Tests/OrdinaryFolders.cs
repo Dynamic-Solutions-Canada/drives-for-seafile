@@ -37,12 +37,13 @@ internal static class OrdinaryFolders
     /// <summary>Everything there is for ordinary folders, on whichever machine this runs.</summary>
     public static IEnumerable<(string Name, Func<Task> Body)> All =>
     [
-        .. With([.. SyncTests.All, .. TroubleTests.All, .. PlaceTests.All, .. StopTests.All, .. DocumentTests.All, .. UnsentTests.All, .. PauseTests.All], string.Empty),
+        .. With([.. SyncTests.All, .. TroubleTests.All, .. PlaceTests.All, .. SequenceTests.All, .. StopTests.All, .. DocumentTests.All, .. UnsentTests.All, .. PauseTests.All], string.Empty),
         .. With([.. SyncTests.All, .. TroubleTests.All, .. DocumentTests.All], PartOfLibrary),
         .. With(OrdinaryFolderTests.All, string.Empty),
         .. With([.. OrdinaryFolderTests.All, .. OrdinaryFolderTests.InPart], PartOfLibrary),
         .. With(RandomTests.All, string.Empty),
         .. With(RandomTests.All, PartOfLibrary),
+        .. With(RandomTests.OfFolders, string.Empty),
     ];
 
     /// <param name="scenarios">The scenarios. Those that can only happen in a drive are left out.</param>

@@ -186,7 +186,8 @@ internal sealed class ExplorerScenarios(TestServer person, HostControl host) : D
             await File.WriteAllBytesAsync(Path.Combine(folder, "large.bin"), contents);
             await Wait.UntilAsync(async () => await Host.SendAsync("unsent") == "Large upload/large.bin Added Sending", "it is being sent");
             await Host.SendAsync("pause 3600");
-            await Wait.UntilAsync(async () => await Host.SendAsync("unsent") == "Large upload/large.bin Added InLine", "sending stops", 5);
+            await Wait.UntilAsync(async () => await Host.SendAsync("unsent") is not "Large upload/large.bin Added Sending", "sending stops", 5);
+            Equal("Large upload/large.bin Added InLine", await Host.SendAsync("unsent"), "what is listed once sending stopped");
             Same([], await person.ListAsync(library, "/"), "the server during the pause");
         }
         finally

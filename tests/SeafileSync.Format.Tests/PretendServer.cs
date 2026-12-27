@@ -25,7 +25,17 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <summary>Names that somebody else gave to two things, with other capital letters.</summary>
     private readonly HashSet<string> _alike = [];
 
+    /// <summary>What the record of a file says that it is.</summary>
+    private const int FileType = 1;
+
     private string _head = new('1', 40);
+
+    /// <summary>
+    /// Held while the library is changed or something is answered. Like a real server, it loses nothing when two do so at the
+    /// same time.
+    /// </summary>
+    private readonly Lock _changing = new();
+
     private long _clock = 1_600_000_000;
 
     public PretendServer()
@@ -95,6 +105,13 @@ internal sealed class PretendServer : HttpMessageHandler
     public Action? BeforeRequest { get; set; }
 
     /// <summary>
+    /// Runs before a request for the contents of a file, in place of <see cref="BeforeRequest"/> when there is one. That is for
+    /// its record, for where it is cut and for its parts. For an ordinary folder those are made beside a round, so that both
+    /// run at the same time.
+    /// </summary>
+    public Action? BeforeContents { get; set; }
+
+    /// <summary>
     /// Whether answers take a moment, as real ones do. Requests that are made side by side then overlap. Without it, each
     /// is answered before the next is made, so that a test can count them.
     /// </summary>
@@ -116,6 +133,11 @@ internal sealed class PretendServer : HttpMessageHandler
 
     /// <summary>Accepts the next save but loses the connection before saying so.</summary>
     public bool LoseNextAnswer { get; set; }
+
+    /// <summary>Whether the first answer after the next save names the state from before it, as an answer that was kept does.</summary>
+    public bool NamesOldHeadOnce { get; set; }
+
+    private string? _oldHead;
 
     /// <summary>
     /// The folder in the library that a test is about. Everything a test sees or changes here is in it, and has a path
@@ -157,9 +179,17 @@ internal sealed class PretendServer : HttpMessageHandler
         LibraryId,
         new LibraryToken(_ => Task.FromResult("token")));
 
+    /// <summary>Does several things with the library while no request comes in between.</summary>
+    public void DoAtOnce(Action action)
+    {
+        using Lock.Scope alone = _changing.EnterScope();
+        action();
+    }
+
     /// <summary>Changes the library the way someone else would.</summary>
     public void Edit(Action<SortedDictionary<string, string?>> change)
     {
+        using Lock.Scope alone = _changing.EnterScope();
         SortedDictionary<string, string?> all = Contents;
         change(all);
 
@@ -177,6 +207,7 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <summary>Changes something outside <see cref="Place"/> the way someone else would.</summary>
     public void EditOutside(Action<SortedDictionary<string, string?>> change)
     {
+        using Lock.Scope alone = _changing.EnterScope();
         SortedDictionary<string, string?> all = AllContents;
         change(all);
         EditLibrary(all);
@@ -192,6 +223,7 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <summary>Changes only the date of a file, the way someone else would.</summary>
     public void SetDate(string path, long modified)
     {
+        using Lock.Scope alone = _changing.EnterScope();
         Dictionary<string, (string Id, long Modified)> dates = FolderDates();
         dates[InLibrary(path)] = (dates[InLibrary(path)].Id, modified);
 
@@ -205,6 +237,7 @@ internal sealed class PretendServer : HttpMessageHandler
     /// <returns>Brings it back exactly as it was, dates included, as the website does.</returns>
     public Action TakeAway(string folder, string? backAs = null)
     {
+        using Lock.Scope alone = _changing.EnterScope();
         (folder, backAs) = (InLibrary(folder), InLibrary(backAs ?? folder));
         (string Path, string? Contents, (string Id, long Modified) Date)[] taken = [.. AllContents
             .Where(item => item.Key == folder || item.Key.StartsWith(folder + "/", StringComparison.Ordinal))
@@ -213,6 +246,7 @@ internal sealed class PretendServer : HttpMessageHandler
 
         return () =>
         {
+            using Lock.Scope alone = _changing.EnterScope();
             SortedDictionary<string, string?> all = AllContents;
             Dictionary<string, (string Id, long Modified)> dates = FolderDates();
 
@@ -285,6 +319,23 @@ internal sealed class PretendServer : HttpMessageHandler
             _commits.Remove(id);
         }
     }
+
+    /// <summary>Throws away the records of folders that the present state does not need, as the server's clean-up does.</summary>
+    public void ForgetUnusedRecords()
+    {
+        ForgetOldStates();
+        string root = RootOf(_head);
+        HashSet<string> used = [root, .. FolderIds(root), .. FileIds(root)];
+
+        foreach (string id in _records.Keys.Where(id => !used.Contains(id)).ToArray())
+        {
+            _records.Remove(id);
+        }
+    }
+
+    private IEnumerable<string> FolderIds(string folderId) => folderId == ObjectId.Empty
+        ? []
+        : FolderObject.Parse(_records[folderId]).Entries.Where(entry => entry.IsFolder).SelectMany(entry => FolderIds(entry.Id).Prepend(entry.Id));
 
     /// <summary>Throws away file contents that no state needs, as the server's clean-up does.</summary>
     public void ForgetUnusedBlocks()
@@ -479,27 +530,45 @@ internal sealed class PretendServer : HttpMessageHandler
 
     private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        BeforeRequest?.Invoke();
+        string path = request.RequestUri!.AbsolutePath[("/seafhttp/repo/" + LibraryId + "/").Length..].TrimEnd('/');
+        byte[] body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken);
+        (BeforeContents is { } before && IsForContents(path, body) ? before : BeforeRequest)?.Invoke();
 
         if (IsOffline)
         {
             throw new HttpRequestException("The pretend server is off.");
         }
 
-        string path = request.RequestUri!.AbsolutePath[("/seafhttp/repo/" + LibraryId + "/").Length..].TrimEnd('/');
-        byte[] body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken);
+        return Handle(request, path, body);
+    }
+
+    /// <summary>Whether a request is one that a download makes.</summary>
+    private bool IsForContents(string path, byte[] body)
+    {
+        if (path != "pack-fs")
+        {
+            return path.StartsWith("block/", StringComparison.Ordinal) || path.StartsWith("block-map/", StringComparison.Ordinal);
+        }
+
+        using Lock.Scope alone = _changing.EnterScope();
+        return JsonSerializer.Deserialize<string[]>(body)!.Any(id => _records.TryGetValue(id, out byte[]? record) && JsonNode.Parse(record)!["type"]!.GetValue<int>() == FileType);
+    }
+
+    private HttpResponseMessage Handle(HttpRequestMessage request, string path, byte[] body)
+    {
+        using Lock.Scope alone = _changing.EnterScope();
         bool isPut = request.Method == HttpMethod.Put;
 
         return path switch
         {
-            "commit/HEAD" when isPut => SetHead(request.RequestUri.Query["?head=".Length..]),
-            "commit/HEAD" => Answer($$"""{"head_commit_id": "{{_head}}", "is_corrupted": 0}"""),
+            "commit/HEAD" when isPut => SetHead(request.RequestUri!.Query["?head=".Length..]),
+            "commit/HEAD" => Answer($$"""{"head_commit_id": "{{Interlocked.Exchange(ref _oldHead, null) ?? _head}}", "is_corrupted": 0}"""),
             "pack-fs" => Pack(JsonSerializer.Deserialize<string[]>(body)!),
             "recv-fs" => Receive(body),
             "check-fs" => Answer(JsonSerializer.Serialize(JsonSerializer.Deserialize<string[]>(body)!.Where(id => !_records.ContainsKey(id)))),
             "check-blocks" => Answer(JsonSerializer.Serialize(JsonSerializer.Deserialize<string[]>(body)!.Where(id => !_blocks.ContainsKey(id)))),
-            "lock-file" or "unlock-file" => SetLock(Uri.UnescapeDataString(request.RequestUri.Query["?p=".Length..]).TrimStart('/'), path == "lock-file"),
-            "quota-check" => long.Parse(request.RequestUri.Query["?delta=".Length..], CultureInfo.InvariantCulture) > SpaceLeft || SpaceLeft <= 0
+            "lock-file" or "unlock-file" => SetLock(Uri.UnescapeDataString(request.RequestUri!.Query["?p=".Length..]).TrimStart('/'), path == "lock-file"),
+            "quota-check" => long.Parse(request.RequestUri!.Query["?delta=".Length..], CultureInfo.InvariantCulture) > SpaceLeft || SpaceLeft <= 0
                 ? new HttpResponseMessage(QuotaReached)
                 : Answer(string.Empty),
             _ when path.StartsWith("commit/", StringComparison.Ordinal) && isPut => SaveCommit(path["commit/".Length..], body),
@@ -563,6 +632,11 @@ internal sealed class PretendServer : HttpMessageHandler
         if (FindRefusal(commit["root_id"]!.GetValue<string>()) is { } refusal)
         {
             return new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(refusal + "\n") };
+        }
+
+        if (NamesOldHeadOnce)
+        {
+            (NamesOldHeadOnce, _oldHead) = (false, _head);
         }
 
         if (commit["parent_id"]!.GetValue<string>() == _head)
@@ -669,6 +743,11 @@ internal sealed class PretendServer : HttpMessageHandler
 
     private HttpResponseMessage Pack(string[] ids)
     {
+        if (ids.Any(id => !_records.ContainsKey(id)))
+        {
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        }
+
         using MemoryStream pack = new();
 
         foreach (string id in ids)

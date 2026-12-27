@@ -31,11 +31,13 @@ internal static class ClientTests
         ("a sign-in is not sent on to somewhere unsafe", RefusesUnsafeMoves),
         ("a connection that fails counts as offline", FailedConnectionIsOffline),
         ("a slow upload is not cut off as long as it goes on", WaitsForSlowUpload),
+        ("what is sent can be sent again when a proxy first asks who is there", SendsAgain),
         ("a web page in the server's place is not taken for an answer to an upload", RefusesWebPage),
         ("a certificate that is not valid is told from a server that is not there", TellsBadCertificate),
         ("cancelling is not reported as offline", CancellingIsNotOffline),
         ("a block that does not match its checksum is refused", RefusesDamagedBlock),
         ("locks and folder rights are followed for all libraries at once", FollowsRules),
+        ("a library that cannot be opened hides no locks in the others", AsksAboutTheOthers),
         ("a server without locks, or in trouble with them, holds nothing up", TakesServersWithoutLocks),
         ("attempts at something that keeps failing are spaced out", Harness.Sync(SpacesOutAttempts)),
     ];
@@ -68,6 +70,36 @@ internal static class ClientTests
         (locks, rights) = ("[]", "[]");
         await watch.UpdateAsync([client]);
         Harness.Check(watch.For("library").IsEmpty, "nothing to be held back any more");
+    }
+
+    private static async Task AsksAboutTheOthers()
+    {
+        List<string> asked = [];
+        SeafileHttp http = Http(async request =>
+        {
+            asked.Add(await request.Content!.ReadAsStringAsync());
+            return Text(request.RequestUri!.AbsolutePath.EndsWith("locked-files", StringComparison.Ordinal) ? """[{"repo_id": "library", "ts": 7, "locked_files": [{"path": "a.docx", "by_me": 0}]}]""" : "[]");
+        });
+        SyncClient open = new(http, "library", new LibraryToken(_ => Task.FromResult("token")));
+
+        foreach (SeafileError reason in new[] { SeafileError.PermissionDenied, SeafileError.NotFound })
+        {
+            SyncClient closed = new(http, "closed", new LibraryToken(_ => Task.FromException<string>(new SeafileException(reason, "no token"))));
+            RulesWatch watch = new(http);
+            await watch.UpdateAsync([closed, open]);
+            Harness.Check(watch.For("library").IsLocked("a.docx") && watch.HasLocks && watch.Problem is null, $"the lock in the other library to be known after {reason}");
+
+            asked.Clear();
+            await watch.UpdateAsync([closed]);
+            Harness.Equal(0, asked.Count, "questions about no library at all");
+        }
+
+        // While the server is away nothing is known, so nothing that was known may be dropped.
+        SyncClient away = new(http, "library", new LibraryToken(_ => Task.FromException<string>(new SeafileException(SeafileError.Offline, "away"))));
+        RulesWatch remembered = new(http);
+        await remembered.UpdateAsync([open]);
+        await remembered.UpdateAsync([away]);
+        Harness.Check(remembered.For("library").IsLocked("a.docx") && remembered.Problem is not null, "the lock to be remembered while the server is away");
     }
 
     private static async Task TakesServersWithoutLocks()
@@ -325,6 +357,24 @@ internal static class ClientTests
             {
                 await sending;
                 Harness.Same(contents, received.ToArray(), "what arrived");
+            }
+        }
+    }
+
+    private static async Task SendsAgain()
+    {
+        byte[] contents = new byte[100 * 1024];
+        Random.Shared.NextBytes(contents);
+
+        foreach (HttpContent body in new HttpContent[] { new ByteArrayContent(contents), new ReadOnlyMemoryContent(contents) })
+        {
+            using WatchedContent watched = new(body, _ => { });
+
+            for (int time = 1; time <= 2; time++)
+            {
+                using MemoryStream received = new();
+                await watched.CopyToAsync(received);
+                Harness.Same(contents, received.ToArray(), $"what was sent, time {time}");
             }
         }
     }

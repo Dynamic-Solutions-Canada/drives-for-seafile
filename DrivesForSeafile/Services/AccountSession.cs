@@ -41,10 +41,12 @@ public sealed class AccountSession : IAsyncDisposable
     {
         Saved = saved;
         _store = store;
+
+        // First, because it is what can fail.
+        _state = StateDatabase.Open(StatePath(saved.Id));
         _http = Connect(new Uri(saved.Server));
         _client = new AccountClient(_http, saved.Token);
         Items = new ItemClient(_http, saved.Token);
-        _state = StateDatabase.Open(StatePath(saved.Id));
         _drivesFolder = DrivesFolderIn(store.DrivesPlace);
         _drives = new AccountDrives(_http, _client, _state, new AccountDrivesOptions
         {
@@ -228,11 +230,11 @@ public sealed class AccountSession : IAsyncDisposable
     /// <summary>
     /// Signs out: sends the last changes, takes every drive away, tells the server, and forgets what was remembered.
     /// </summary>
-    /// <param name="keepDownloaded">Whether files that were downloaded stay as ordinary files.</param>
+    /// <param name="downloaded">What happens to files that were downloaded.</param>
     /// <returns>The folders in which files are left.</returns>
-    public async Task<IReadOnlyList<string>> SignOutAsync(bool keepDownloaded)
+    public async Task<IReadOnlyList<string>> SignOutAsync(DownloadedFiles downloaded)
     {
-        IReadOnlyList<string> left = await TakeDrivesAwayAsync(keepDownloaded);
+        IReadOnlyList<string> left = await TakeDrivesAwayAsync(downloaded);
 
         try
         {
@@ -254,16 +256,16 @@ public sealed class AccountSession : IAsyncDisposable
     /// Sends the last changes and takes every drive away. Nothing works after that except <see cref="DisposeAsync"/>. The
     /// account opened anew shows the drives again.
     /// </summary>
-    /// <param name="keepDownloaded">Whether files that were downloaded stay as ordinary files.</param>
+    /// <param name="downloaded">What happens to files that were downloaded.</param>
     /// <returns>The folders in which files are left.</returns>
-    public async Task<IReadOnlyList<string>> TakeDrivesAwayAsync(bool keepDownloaded)
+    public async Task<IReadOnlyList<string>> TakeDrivesAwayAsync(DownloadedFiles downloaded)
     {
         await _drives.FinishAsync();
         _isTakenAway = true;
         await _drives.DisposeAsync();
         return await Task.Run(() =>
         {
-            IReadOnlyList<string> left = AccountDrives.RemoveAll(Saved.Id, _state, keepDownloaded);
+            IReadOnlyList<string> left = AccountDrives.RemoveAll(Saved.Id, _state, downloaded);
             RemoveEmptyFolder(_drivesFolder);
             return left;
         });

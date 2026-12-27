@@ -12,6 +12,9 @@ internal abstract class DriveUse(HostControl host)
     protected const FileAttributes OnlineOnly = (FileAttributes)0x00100000;
     protected const FileAttributes NotFullyHere = (FileAttributes)0x00400000;
 
+    /// <summary>Long enough for anything to arrive that wrongly would.</summary>
+    protected static readonly TimeSpan WouldHaveArrived = TimeSpan.FromSeconds(8);
+
     protected static readonly string Main = Path.Combine(TestFolder.Drives, "Seafile");
 
     protected HostControl Host => host;
@@ -212,5 +215,21 @@ internal abstract class DriveUse(HostControl host)
             using RegistryKey root = roots.OpenSubKey(name)!;
             yield return ((string)root.GetValue("DisplayNameResource")!, (string?)root.GetValue("NamespaceCLSID") ?? string.Empty);
         }
+    }
+
+    /// <summary>Every file in this person's recycle bin, without the notes Windows keeps on where each came from.</summary>
+    protected static string[] RecycledFiles()
+    {
+        string own = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+        EnumerationOptions everything = new() { RecurseSubdirectories = true, AttributesToSkip = 0 };
+        return [.. Directory.EnumerateFiles($@"C:\$Recycle.Bin\{own}", "*.txt", everything).Where(path => !Path.GetFileName(path).StartsWith("$I", StringComparison.Ordinal))];
+    }
+
+    /// <summary>Makes the kind of link that needs no special rights, which .NET has no call for.</summary>
+    protected static void Link(string path, string target)
+    {
+        using Process command = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{path}\" \"{target}\"") { CreateNoWindow = true })!;
+        command.WaitForExit();
+        Harness.Equal(0, command.ExitCode, "making a link");
     }
 }

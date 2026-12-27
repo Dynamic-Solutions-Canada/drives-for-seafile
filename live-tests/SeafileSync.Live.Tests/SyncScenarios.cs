@@ -67,17 +67,17 @@ internal sealed class SyncScenarios(TestServer server)
         await pc.OpenAllAsync();
         pc.Folder.Write("a.txt", "edited here");
         pc.Folder.Delete("b.txt");
-        pc.Folder.MoveTo("Folder/c.txt", "été \"1\".txt");
+        pc.Folder.MoveTo("Folder/c.txt", "été '1' #50% & +.txt");
         pc.Folder.Delete("Old");
         pc.Folder.MakeFolder("New");
         pc.Folder.Write("New/e.txt", "e");
         SyncResult result = await pc.SyncAsync();
 
         Harness.Check(result.IsComplete, $"everything saved, not {result}");
-        Harness.Same(["Folder", "New", "a.txt", "été \"1\".txt"], await server.ListAsync(shared.Id, ""), "the web page's list");
+        Harness.Same(["Folder", "New", "a.txt", "été '1' #50% & +.txt"], await server.ListAsync(shared.Id, ""), "the web page's list");
         Harness.Same(["e.txt"], await server.ListAsync(shared.Id, "New"), "the new folder");
         Harness.Equal("edited here", Encoding.UTF8.GetString(await server.DownloadAsync(shared.Id, "a.txt")), "the edited file");
-        Harness.Equal("contents of Folder/c.txt", Encoding.UTF8.GetString(await server.DownloadAsync(shared.Id, "été \"1\".txt")), "the moved file");
+        Harness.Equal("contents of Folder/c.txt", Encoding.UTF8.GetString(await server.DownloadAsync(shared.Id, "été '1' #50% & +.txt")), "the moved file");
         Harness.Equal("PC", await server.GetLastDeviceAsync(shared.Id), "the computer named in the history");
         await shared.CompareAsync(pc);
     }

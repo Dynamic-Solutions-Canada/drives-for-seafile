@@ -28,7 +28,11 @@ internal sealed record SentFile(string Id, long Size, long Modified, string? Sta
 /// <param name="Waiting">How many could not be saved yet.</param>
 /// <param name="Deleted">How many files were deleted from the server.</param>
 /// <param name="HeldDeletions">How many files would be deleted, when that is so many that someone has to agree first.</param>
-internal sealed record PushResult(string? HeadId, int Saved, int Waiting, int Deleted, int HeldDeletions);
+internal sealed record PushResult(string? HeadId, int Saved, int Waiting, int Deleted, int HeldDeletions)
+{
+    /// <summary>Whether a folder got another name here because of the save. Paths that were noted before are wrong then.</summary>
+    public bool RenamedFolders { get; init; }
+}
 
 /// <summary>
 /// Saves this computer's changes as the library's next state. It starts from the server's present state, so what other
@@ -63,6 +67,9 @@ internal sealed class Pusher(
 
     /// <summary>What is deleted from the server.</summary>
     private readonly List<SyncedItem> _gone = [];
+
+    /// <summary>What the server deleted while it had another name here. See <see cref="ItemMark.Outlived"/>.</summary>
+    private readonly HashSet<long> _outlived = [.. synced.MarkedAs(ItemMark.Outlived)];
 
     private Draft _draft = null!;
     private int _waiting;
@@ -127,8 +134,20 @@ internal sealed class Pusher(
         (string nextId, Dictionary<string, byte[]> records) = _draft.Write(clock.GetUtcNow().ToUnixTimeSeconds());
         SaveRecord agreed = Agree(present.Id);
         string? headId = nextId == folderId ? null : await SaveAsync(present, nextId, records, agreed, cancellation).ConfigureAwait(false);
-        agreed.WriteDown(synced, local, item => item.Path);
-        return new PushResult(headId, _placed.Count + _gone.Count, _waiting, isHeld ? 0 : files, isHeld ? files : 0);
+        bool renamedFolders = agreed.WriteDown(synced, local, item => item.Path);
+        ForgetOutlived();
+        return new PushResult(headId, _placed.Count + _gone.Count, _waiting, isHeld ? 0 : files, isHeld ? files : 0) { RenamedFolders = renamedFolders };
+    }
+
+    private bool IsOutlived(LocalNode node) => node.Item.Key is { } key && _outlived.Contains(key);
+
+    /// <summary>Forgets the marks of what the server has again. It has another key from now on.</summary>
+    private void ForgetOutlived()
+    {
+        foreach (LocalNode node in _placed.Select(placed => placed.Node).Where(IsOutlived))
+        {
+            synced.Unmark(node.Item.Key!.Value, ItemMark.Outlived);
+        }
     }
 
     /// <summary>Puts one item that was seen here into the draft, if it is not there already.</summary>
@@ -200,7 +219,7 @@ internal sealed class Pusher(
 
         // A second copy whose name could not be changed here yet still looks like it was renamed. It keeps its name.
         bool isCopy = ConflictNames.IsCopyOf(before, node.Item.Name) && Draft.ChildNamed(folder, node.Item.Name) is not null;
-        item.Entry = item.Entry with { Name = FreeName(folder, isCopy ? before : node.Item.Name) };
+        item.Entry = item.Entry with { Name = FreeName(folder, isCopy ? before : node.Item.Name, node) };
         Draft.Attach(folder, item);
 
         if (!isCopy)
@@ -282,7 +301,7 @@ internal sealed class Pusher(
             Draft.Attach(folder, new DraftItem(entry));
             _summary.Added(node.Item.Name, isFolder: false);
         }
-        else if (there.Entry.Id != file.Id && (there.Entry.IsFolder || node.Item.ContentsId is null || file.WasForgotten))
+        else if (there.Entry.Id != file.Id && (there.Entry.IsFolder || node.Item.ContentsId is null || file.WasForgotten || IsOutlived(node)))
         {
             // Contents that came from the server and were not changed since are merely old, and need no copy.
             entry = AddCopy(folder, node, entry);
@@ -313,7 +332,7 @@ internal sealed class Pusher(
             _folders[node] = there;
             _placed.Add((node, node.Item.IsListed ? there.Entry with { Id = SyncedTree.Incomplete } : there.Entry, null));
         }
-        else if (node.Item.ContentsId is { } known)
+        else if (node.Item.ContentsId is { } known && !IsOutlived(node))
         {
             _placed.Add((node, there.Entry with { Id = known, Size = node.Item.Size, Modified = node.Item.Modified }, null));
         }
@@ -340,7 +359,7 @@ internal sealed class Pusher(
             return;
         }
 
-        DraftItem made = Draft.NewFolder(FreeName(folder, node.Item.Name));
+        DraftItem made = Draft.NewFolder(FreeName(folder, node.Item.Name, node));
         Draft.Attach(folder, made);
         _folders[node] = made;
         _summary.Added(node.Item.Name, isFolder: true);
@@ -363,7 +382,7 @@ internal sealed class Pusher(
     /// <summary>Puts this computer's version of a file beside the server's, under a name that says so.</summary>
     private FolderEntry AddCopy(DraftItem folder, LocalNode node, FolderEntry entry)
     {
-        FolderEntry copy = entry with { Name = FreeName(folder, node.Item.Name) };
+        FolderEntry copy = entry with { Name = FreeName(folder, node.Item.Name, node) };
         Draft.Attach(folder, new DraftItem(copy));
         _summary.Added(copy.Name, isFolder: false);
         return copy;
@@ -372,9 +391,23 @@ internal sealed class Pusher(
     private FolderEntry EntryFor(string name, SentFile file) => new(name, file.Id, false, file.Size, file.Modified, author!.Account);
 
     /// <summary>The name itself when nothing in the folder has it, otherwise the name of a second copy.</summary>
-    private string FreeName(DraftItem folder, string name) => Draft.ChildNamed(folder, name) is null
-        ? name
-        : ConflictNames.For(name, author!.DeviceName, clock.GetLocalNow(), candidate => Draft.ChildNamed(folder, candidate) is not null);
+    /// <param name="folder">The folder, as the server has it.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="node">What gets the name. It is renamed here as well, so the name of a copy has to be free here too.</param>
+    private string FreeName(DraftItem folder, string name, LocalNode node)
+    {
+        if (Draft.ChildNamed(folder, name) is null)
+        {
+            return name;
+        }
+
+        string around = node.Parent?.Path ?? string.Empty;
+        return ConflictNames.For(name, author!.DeviceName, clock.GetLocalNow(), IsTaken);
+
+        bool IsTaken(string candidate) =>
+            Draft.ChildNamed(folder, candidate) is not null
+            || (scan.FindAt(LibraryTree.Join(around, candidate)) is { } here && here != node);
+    }
 
     private async Task<DraftItem?> FolderForAsync(LocalNode node, CancellationToken cancellation)
     {
@@ -383,7 +416,11 @@ internal sealed class Pusher(
             return known;
         }
 
-        if (node.Key is not { } key || await _draft.FindAsync(key, cancellation).ConfigureAwait(false) is not { } found)
+        // A folder that is not in the draft any more is one that this very save deletes. What is put into it would not be saved,
+        // but would be written down as if it was, and then be deleted here.
+        if (node.Key is not { } key
+            || await _draft.FindAsync(key, cancellation).ConfigureAwait(false) is not { } found
+            || !Draft.IsAtOrIn(found, _draft.Top))
         {
             return null;
         }

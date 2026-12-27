@@ -94,13 +94,8 @@ public sealed class LibrarySync : IDisposable
     /// <summary>Held for a whole round.</summary>
     private readonly SemaphoreSlim _round = new(1, 1);
 
-    private readonly Lock _noticesLock = new();
-
-    /// <summary>The folders to look at in the next round. Null for all of them, as after a start.</summary>
-    private HashSet<string>? _noticed;
-
-    /// <summary>Where the round that is going on looks. Empty when none is, and null when it looks at every folder.</summary>
-    private HashSet<string>? _underWay = [];
+    /// <summary>Where something may have changed here.</summary>
+    private readonly NoticedFolders _noticed;
 
     /// <summary>Where the last look found something that is not settled. Once a round ends, only this has to be looked at again.</summary>
     private HashSet<string> _unsettled = [];
@@ -110,9 +105,6 @@ public sealed class LibrarySync : IDisposable
 
     /// <summary>Whether the last round held deletions back.</summary>
     private volatile bool _holdsDeletions;
-
-    /// <summary>When the whole folder was last looked through, as a timestamp of the clock.</summary>
-    private long _lookedAtAll;
 
     /// <summary>Whether the last round left something to do.</summary>
     private volatile bool _isUnfinished;
@@ -179,7 +171,7 @@ public sealed class LibrarySync : IDisposable
             _ignoreFile = new IgnoreFile(client, _tree, local, paired.CloudPath);
         }
 
-        _lookedAtAll = _clock.GetTimestamp();
+        _noticed = new NoticedFolders(_clock, LookAtAllEvery);
     }
 
     public string LibraryId => _client.LibraryId;
@@ -239,36 +231,14 @@ public sealed class LibrarySync : IDisposable
     /// True when something is still to be done although the library did not change on the server: something changed
     /// here, or an earlier round could not do everything.
     /// </summary>
-    public bool HasWork
-    {
-        get
-        {
-            lock (_noticesLock)
-            {
-                return _isUnfinished
-                    || _noticed is not { Count: 0 }
-                    || _clock.GetElapsedTime(_lookedAtAll) >= LookAtAllEvery
-                    || (Volatile.Read(ref _firstRefusal) is var first and not long.MaxValue && _clock.GetElapsedTime(first) >= BelieveRefusal);
-            }
-        }
-    }
+    public bool HasWork =>
+        _isUnfinished
+        || _noticed.IsAny
+        || (Volatile.Read(ref _firstRefusal) is var first and not long.MaxValue && _clock.GetElapsedTime(first) >= BelieveRefusal);
 
     /// <summary>Notes that something may have changed here.</summary>
     /// <param name="folder">The folder it is in, or null when it could be anywhere.</param>
-    public void Notice(string? folder)
-    {
-        lock (_noticesLock)
-        {
-            if (folder is null)
-            {
-                _noticed = null;
-            }
-            else
-            {
-                _noticed?.Add(folder);
-            }
-        }
-    }
+    public void Notice(string? folder) => _noticed.Notice(folder is null ? null : [folder]);
 
     /// <summary>
     /// Notes that something was deleted or moved away here just now. Deletions are only saved once that stops for a
@@ -298,12 +268,21 @@ public sealed class LibrarySync : IDisposable
     {
         IDisposable pause = _pause.Begin();
 
-        if (await _gate.WaitAsync(patience).ConfigureAwait(false))
+        try
         {
-            _gate.Release();
-        }
+            if (await _gate.WaitAsync(patience).ConfigureAwait(false))
+            {
+                _gate.Release();
+            }
 
-        return pause;
+            return pause;
+        }
+        catch
+        {
+            // Nobody else could let go of it.
+            pause.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Agrees to the deletions that are held. They are saved in the next round.</summary>
@@ -314,18 +293,28 @@ public sealed class LibrarySync : IDisposable
     }
 
     /// <summary>Takes back the deletions that are held. The next round shows the files here again.</summary>
+    /// <exception cref="IOException">A folder cannot be looked into. The deletions stay held.</exception>
     public async Task UndoDeletionsAsync(CancellationToken cancellation = default)
     {
         await EnterAsync(cancellation).ConfigureAwait(false);
 
         try
         {
-            _deletions.Keep();
+            LocalScan scan = LocalScan.Run(_local, _synced, null, LeftOut);
 
-            foreach (SyncedItem missing in LocalScan.Run(_local, _synced, null, LeftOut).Missing)
+            if (scan.Uncertain > 0)
+            {
+                // Nothing counts as missing then, so nothing would come back. Without the hold, it would be deleted next.
+                throw new IOException("A folder cannot be looked into, so the deletions stay held.");
+            }
+
+            foreach (SyncedItem missing in scan.Missing)
             {
                 UnseenFolders.Forget(_synced, missing);
             }
+
+            // Last, so that they are still held if this is stopped before all of it is back.
+            _deletions.Keep();
         }
         finally
         {
@@ -376,7 +365,7 @@ public sealed class LibrarySync : IDisposable
     /// <param name="cancellation">Stops it.</param>
     public async Task<IReadOnlyList<UnsentItem>> FindUnsentAsync(TimeSpan patience, CancellationToken cancellation = default)
     {
-        if (FindUnsentFolders() is { Count: 0 })
+        if (_noticed.FindUnsent(_heldFolders) is { Count: 0 })
         {
             return _unsent = [];
         }
@@ -389,11 +378,13 @@ public sealed class LibrarySync : IDisposable
         try
         {
             // Asked for once more, because a round may just have ended.
-            LocalScan scan = LocalScan.Run(_local, _synced, FindUnsentFolders(), LeftOut);
+            LocalScan scan = LocalScan.Run(_local, _synced, _noticed.FindUnsent(_heldFolders), LeftOut);
 
             if (scan.Missing.Count == 0 || _local.IsIntact)
             {
-                _unsent = UnsentList.From(scan, new HeldChanges(_applied ?? _rules, _synced), _uploads.Reasons, _holdsDeletions);
+                HeldChanges held = new(_applied ?? _rules, _synced);
+                held.NoteStaying(scan);
+                _unsent = UnsentList.From(scan, held, _uploads.Reasons, _holdsDeletions);
             }
 
             return _unsent;
@@ -433,6 +424,7 @@ public sealed class LibrarySync : IDisposable
         if (listing.IsListed)
         {
             listing.Complete();
+            _synced.Unmark(key, ItemMark.BeingListed);
             return true;
         }
 
@@ -454,7 +446,12 @@ public sealed class LibrarySync : IDisposable
         Dictionary<(string, bool), long> keys = _synced.ChildrenOf(key).ToDictionary(item => (item.Name, item.IsFolder), item => item.Key);
         SyncedItem[] items = [.. folder.Items.Values.Select(entry =>
             new SyncedItem(keys.TryGetValue((entry.Name, entry.IsFolder), out long known) ? known : SyncedTree.NewKey(), key, entry))];
-        _synced.ReplaceChildren(key, items);
+        _synced.InTransaction(() =>
+        {
+            // From here on the folder does not count as one that nobody looked into, although it may never be shown whole.
+            _synced.Mark(key, ItemMark.BeingListed);
+            _synced.ReplaceChildren(key, items);
+        });
 
         foreach (SyncedItem refused in listing.Show(items))
         {
@@ -462,6 +459,7 @@ public sealed class LibrarySync : IDisposable
         }
 
         listing.Complete();
+        _synced.Unmark(key, ItemMark.BeingListed);
         _deletions.Keep(key);
         return true;
     }
@@ -472,17 +470,17 @@ public sealed class LibrarySync : IDisposable
     public async Task<SyncResult> RunAsync(string? headId = null, CancellationToken cancellation = default)
     {
         await _round.WaitAsync(cancellation).ConfigureAwait(false);
-        HashSet<string>? folders = TakeNotices();
+        _noticed.Begin(_heldFolders);
 
         try
         {
-            SyncResult result = await RunAsync(headId, folders, cancellation).ConfigureAwait(false);
+            SyncResult result = await RunOnceAsync(headId, cancellation).ConfigureAwait(false);
             _isUnfinished = !result.IsComplete;
             _holdsDeletions = result.HeldDeletions > 0;
 
             if (_isUnfinished)
             {
-                PutBack([.. folders ?? [], .. _unsettled]);
+                _noticed.Notice([.. _noticed.UnderWay ?? [], .. _unsettled]);
             }
             else
             {
@@ -491,20 +489,28 @@ public sealed class LibrarySync : IDisposable
 
             return result;
         }
-        catch
+        catch (Exception e)
         {
+            // A request that failed changed nothing here. Anything else can have stopped the round after it moved folders.
             _isUnfinished = true;
-            PutBack(folders);
+            _noticed.Notice(e is SeafileException ? _noticed.UnderWay : null);
+
+            if (e is OperationCanceledException)
+            {
+                // After a pause nobody looks again for a long time, so what was in the way just now must not stay in the list.
+                _uploads.Forget();
+            }
+
             throw;
         }
         finally
         {
-            EndNotices();
+            _noticed.End();
             _round.Release();
         }
     }
 
-    private async Task<SyncResult> RunAsync(string? headId, HashSet<string>? folders, CancellationToken cancellation)
+    private async Task<SyncResult> RunOnceAsync(string? headId, CancellationToken cancellation)
     {
         CaughtUp now;
         _applied = CurrentRules();
@@ -516,7 +522,7 @@ public sealed class LibrarySync : IDisposable
         {
             // A state other than the last one is asked for afresh. Whoever names it asked before this round began, and an
             // earlier round can have saved something since: following it would delete here what was just sent.
-            now = await CatchUpAsync(headId == _synced.LastState?.Id ? headId : null, folders, held, cancellation).ConfigureAwait(false);
+            now = await CatchUpAsync(headId == _synced.LastState?.Id ? headId : null, held, cancellation).ConfigureAwait(false);
         }
         finally
         {
@@ -557,7 +563,7 @@ public sealed class LibrarySync : IDisposable
             MakeRoom(others);
 
             // Sending may have taken long, so both sides are looked at once more.
-            now = await CatchUpAsync(null, folders, held, cancellation).ConfigureAwait(false);
+            now = await CatchUpAsync(null, held, cancellation).ConfigureAwait(false);
             received += now.Received;
 
             if (IsStillDeleting(now.Scan))
@@ -585,8 +591,13 @@ public sealed class LibrarySync : IDisposable
 
             _deletions.Pass(pushed.Deleted);
 
+            if (pushed.RenamedFolders)
+            {
+                _noticed.ForgetPaths();
+            }
+
             // What other people saved at the same moment, and what the server had under a name used here, comes in now.
-            now = await CatchUpAsync(pushed.HeadId ?? now.Present.Id, folders, held, cancellation).ConfigureAwait(false);
+            now = await CatchUpAsync(pushed.HeadId ?? now.Present.Id, held, cancellation).ConfigureAwait(false);
             int unsaved = Math.Max(pushed.Waiting, held.LeavesAny(now.Scan) && pushed.HeldDeletions == 0 ? 1 : 0);
             return now.Result(received + now.Received, waiting: uploaded.HasMore ? now.Waiting : Math.Max(now.Waiting, unsaved)) with
             {
@@ -671,13 +682,17 @@ public sealed class LibrarySync : IDisposable
     /// <summary>Brings in what changed on the server, and looks at what changed here.</summary>
     private async Task<CaughtUp> CatchUpAsync(
         string? headId,
-        HashSet<string>? folders,
         HeldChanges held,
         CancellationToken cancellation)
     {
         headId ??= await _client.GetHeadAsync(cancellation).ConfigureAwait(false);
         Commit present = await _client.GetCommitAsync(headId, cancellation).ConfigureAwait(false);
-        await SaveRecord.FinishLastAsync(_client, present, _synced, _local, cancellation).ConfigureAwait(false);
+
+        if (await SaveRecord.FinishLastAsync(_client, present, _synced, _local, cancellation).ConfigureAwait(false))
+        {
+            _noticed.ForgetPaths();
+        }
+
         await NoteStateAsync(present, cancellation).ConfigureAwait(false);
         string folderId = await _place.FindAsync(present.RootId, cancellation).ConfigureAwait(false);
 
@@ -699,27 +714,44 @@ public sealed class LibrarySync : IDisposable
             _isListKnown = true;
         }
 
-        LocalScan scan = Scan(folders);
+        LocalScan scan = Scan();
 
-        if (await ListFilledAsync(folders, cancellation).ConfigureAwait(false))
+        if (await ListFilledAsync(cancellation).ConfigureAwait(false))
         {
-            scan = Scan(folders);
+            scan = Scan();
         }
+
+        UnseenFolders.ForgetListed(_synced, scan);
 
         if (await UnseenFolders.PutBackAsync(_tree, _synced, scan, _deletions.IsMeant, cancellation).ConfigureAwait(false))
         {
-            scan = Scan(folders);
+            scan = Scan();
         }
 
         PullResult pulled = await new Puller(_tree, _synced, _local, scan, NameCopy, _paired?.Contents, _removals).RunAsync(folderId, cancellation).ConfigureAwait(false);
 
-        if (pulled.Made > 0)
+        if (pulled.MovedFolders)
         {
-            // Once folders moved, the noted paths no longer say where to look.
-            scan = Scan(pulled.MovedFolders ? null : folders);
+            _noticed.ForgetPaths();
+        }
+        else
+        {
+            // A change that was noticed in a file just before it was moved has the folder it was in.
+            _noticed.Add(pulled.MovedInto);
+            _noticed.Notice(pulled.MovedInto);
         }
 
+        if (pulled.Made > 0 || pulled.MovedFolders)
+        {
+            scan = Scan();
+        }
+
+        held.NoteStaying(scan);
         _unsettled = scan.FindUnsettledFolders();
+
+        // This round can save a new folder without everything in it. From then on it is a known one, and those are only looked
+        // into when they are named.
+        _noticed.Add(_unsettled);
         int away = CountElsewhere(scan, held);
         return new CaughtUp(present, folderId, scan, pulled.Made, pulled.Waiting + scan.Uncertain + away) { Coming = pulled.Coming, HeldRemovals = pulled.HeldRemovals };
     }
@@ -744,17 +776,16 @@ public sealed class LibrarySync : IDisposable
     /// Lists every folder that nobody opened and that something was moved into. This comes after looking at what is gone:
     /// whatever was gone by then is where it went by now.
     /// </summary>
-    /// <param name="folders">The folders this round looks at, to which these are added. Null when it looks at all.</param>
     /// <param name="cancellation">Stops any requests this needs.</param>
     /// <returns>Whether there was any, so that the scan is out of date.</returns>
-    private async Task<bool> ListFilledAsync(HashSet<string>? folders, CancellationToken cancellation)
+    private async Task<bool> ListFilledAsync(CancellationToken cancellation)
     {
         IReadOnlyList<FilledFolder> filled = _local.FindFilled();
 
         foreach (FilledFolder folder in filled)
         {
             await ShowContentsAsync(folder.Key, folder.Listing, cancellation).ConfigureAwait(false);
-            folders?.Add(folder.Path);
+            _noticed.Add([folder.Path]);
         }
 
         return filled.Count > 0;
@@ -824,17 +855,26 @@ public sealed class LibrarySync : IDisposable
     private string NameCopy(string name, Func<string, bool> isTaken) =>
         ConflictNames.For(name, _author?.DeviceName ?? string.Empty, _clock.GetLocalNow(), isTaken);
 
-    /// <summary>Looks at what is here now.</summary>
-    /// <param name="folders">The folders in which something may have changed, or null for all of them.</param>
+    /// <summary>
+    /// Looks at what is here now where something may have changed, or everywhere from the moment a folder turns out to have
+    /// moved.
+    /// </summary>
     /// <exception cref="FolderLostException">Something is gone because the folder is no longer this app's.</exception>
-    private LocalScan Scan(IReadOnlyCollection<string>? folders)
+    private LocalScan Scan()
     {
+        IReadOnlyCollection<string>? folders = _noticed.UnderWay;
+
         if (folders is null)
         {
-            _lookedAtAll = _clock.GetTimestamp();
+            _noticed.LookAtAll();
         }
 
         LocalScan scan = LocalScan.Run(_local, _synced, folders, LeftOut);
+
+        if (scan.HasMovedFolders)
+        {
+            _noticed.Widen();
+        }
 
         // Another ordinary folder in the place of this one, such as a restored copy, can have files of all the same names.
         // Nothing would be missing then, but older files would be sent over newer ones.
@@ -849,50 +889,6 @@ public sealed class LibrarySync : IDisposable
         {
             LocalItem item = node.Item;
             _local.Remove(node.Path, new SyncedItem(item.Key ?? 0, SyncedTree.Top, new FolderEntry(item.Name, item.ContentsId!, false, item.Size, item.Modified, string.Empty)));
-        }
-    }
-
-    private HashSet<string>? TakeNotices()
-    {
-        lock (_noticesLock)
-        {
-            HashSet<string>? taken = _clock.GetElapsedTime(_lookedAtAll) >= LookAtAllEvery ? null : _noticed;
-            _noticed = [];
-            taken?.UnionWith(_heldFolders);
-            _underWay = taken is null ? null : [.. taken];
-            return taken;
-        }
-    }
-
-    private void EndNotices()
-    {
-        lock (_noticesLock)
-        {
-            _underWay = [];
-        }
-    }
-
-    /// <summary>The folders in which something may be unsent. Null for all of them.</summary>
-    private HashSet<string>? FindUnsentFolders()
-    {
-        lock (_noticesLock)
-        {
-            return _noticed is null || _underWay is null ? null : [.. _noticed, .. _underWay, .. _heldFolders];
-        }
-    }
-
-    private void PutBack(HashSet<string>? folders)
-    {
-        lock (_noticesLock)
-        {
-            if (folders is null)
-            {
-                _noticed = null;
-            }
-            else
-            {
-                _noticed?.UnionWith(folders);
-            }
         }
     }
 }

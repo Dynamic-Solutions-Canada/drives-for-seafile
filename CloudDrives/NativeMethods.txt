@@ -16,6 +16,7 @@ CfReportProviderProgress
 CfSetPinState
 CF_SYNC_ROOT_BASIC_INFO
 CfUpdatePlaceholder
+CoCreateInstance
 CoRegisterClassObject
 CoRevokeClassObject
 CreateDIBSection
@@ -23,8 +24,8 @@ CreateDirectory
 CreateFile
 DeviceIoControl
 E_FAIL
-E_NOTIMPL
 EncryptFile
+E_NOTIMPL
 FILE_ACCESS_RIGHTS
 FILE_ATTRIBUTE_TAG_INFO
 FILE_BASIC_INFO
@@ -32,6 +33,7 @@ FILE_DISPOSITION_INFO_EX
 FILE_ID_DESCRIPTOR
 FILE_ID_EXTD_DIR_INFO
 FILE_ID_INFO
+FileOperation
 FILE_RENAME_INFO
 FILE_STANDARD_INFO
 FindClose
@@ -47,11 +49,13 @@ GetFinalPathNameByHandle
 GetLongPathName
 GetVolumeInformation
 GetVolumePathName
+IFileOperation
 IShellItem
 IShellItemArray
 OpenFileById
 SetFileInformationByHandle
 SHChangeNotify
+SHCreateItemFromParsingName
 S_OK
 STATUS_CLOUD_FILE_ACCESS_DENIED
 STATUS_CLOUD_FILE_AUTHENTICATION_FAILED

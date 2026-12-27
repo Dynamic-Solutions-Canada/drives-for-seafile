@@ -212,12 +212,23 @@ public sealed class SeafileHttp : IDisposable
         ? new(SeafileError.NotSecure, "The server's certificate is not valid, or this computer's clock is wrong.", e)
         : new(SeafileError.Offline, "The server could not be reached.", e);
 
+    /// <summary>What comes before a share link's token in an address. Whoever has the token can open what is shared.</summary>
+    private const string BeforeLinkToken = "/share-links/";
+
+    /// <summary>The path of a request as it may be logged: without a share link's token.</summary>
+    private static string? LoggedPath(Uri? address)
+    {
+        string? path = address?.AbsolutePath;
+        int links = path?.IndexOf(BeforeLinkToken, StringComparison.Ordinal) ?? -1;
+        return links < 0 ? path : path![..(links + BeforeLinkToken.Length)];
+    }
+
     /// <summary>
     /// Describes a refused request. Only the path is included: query strings can name files, and headers hold tokens.
     /// </summary>
     private static async Task<SeafileException> RefusedAsync(HttpRequestMessage request, HttpResponseMessage response, CancellationToken cancellation)
     {
-        string what = $"{request.Method} {request.RequestUri?.AbsolutePath} answered {(int)response.StatusCode}.";
+        string what = $"{request.Method} {LoggedPath(request.RequestUri)} answered {(int)response.StatusCode}.";
 
         if (response.Headers.TryGetValues("X-Seafile-OTP", out _))
         {

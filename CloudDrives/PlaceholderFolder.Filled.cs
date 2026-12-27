@@ -17,10 +17,20 @@ internal sealed partial class PlaceholderFolder
     /// <param name="relative">The folder, with forward slashes. Fine when it was opened long ago.</param>
     public void ExpectIn(string relative)
     {
-        if (IsUnopened(FullPath(relative)))
+        try
         {
-            _expected.TryAdd(relative, true);
+            if (!IsUnopened(FullPath(relative)))
+            {
+                return;
+            }
         }
+        catch (Exception e) when (IsExpected(e))
+        {
+            // It is looked at again in the next round. This is called where nobody could do anything about it.
+            Failed("look at", FullPath(relative), e);
+        }
+
+        _expected.TryAdd(relative, true);
     }
 
     /// <inheritdoc/>
@@ -38,13 +48,20 @@ internal sealed partial class PlaceholderFolder
         {
             string folder = FullPath(relative);
 
-            if (!IsUnopened(folder))
+            try
             {
-                _expected.TryRemove(relative, out _);
+                if (!IsUnopened(folder))
+                {
+                    _expected.TryRemove(relative, out _);
+                }
+                else if (ListedItem.In(folder).Count > 0 && IdentityOf(folder) is { } identity && identity.LibraryId == libraryId)
+                {
+                    filled.Add(new FilledFolder(relative, identity.Key, new FolderListing(this, folder, null)));
+                }
             }
-            else if (ListedItem.In(folder).Count > 0 && IdentityOf(folder) is { } identity && identity.LibraryId == libraryId)
+            catch (Exception e) when (IsExpected(e))
             {
-                filled.Add(new FilledFolder(relative, identity.Key, new FolderListing(this, folder, null)));
+                Failed("look into", folder, e);
             }
         }
 

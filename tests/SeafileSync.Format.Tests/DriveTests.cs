@@ -16,6 +16,7 @@ internal static class DriveTests
         ("a library listed twice in one drive appears once, with the wider permission", Harness.Sync(DropsRepeats)),
         ("libraries with the same name get folders of their own", Harness.Sync(SeparatesSameNames)),
         ("a library keeps its folder when a namesake appears", Harness.Sync(KeepsFolders)),
+        ("a library never gets the folder of another one that left files in it", Harness.Sync(LeavesFoldersOfOthers)),
         ("a library's folder follows a rename on the server", Harness.Sync(FollowsRenames)),
     ];
 
@@ -91,6 +92,13 @@ internal static class DriveTests
             previous);
         Harness.Equal("Photos", names["bbbb2222"], "the library that was there first");
         Harness.Equal("Photos (aaaa)", names["aaaa1111"], "the newcomer");
+    }
+
+    private static void LeavesFoldersOfOthers()
+    {
+        Dictionary<string, string> previous = new() { ["bbbb2222"] = "Photos" };
+        IReadOnlyDictionary<string, string> names = FolderNames.Assign([Library("aaaa1111", "Photos", LibraryKind.Mine)], previous);
+        Harness.Equal("Photos (aaaa)", names["aaaa1111"], "a new library beside what is left of another one with its name");
     }
 
     private static void FollowsRenames()

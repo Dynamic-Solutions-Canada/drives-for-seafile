@@ -26,7 +26,7 @@
   <ItemGroup>
     <Compile Include="../../tests/RealFolders/*.cs" Exclude="../../tests/RealFolders/*Linux*.cs" LinkBase="RealFolders" />
     <Compile Include="$(Pretend)/Computer.cs;$(Pretend)/Pretend*.cs;$(Pretend)/Ordinary*.cs" LinkBase="RealFolders" />
-    <Compile Include="$(Pretend)/SyncTests.cs;$(Pretend)/Random*.cs;$(Pretend)/TroubleTests.cs;$(Pretend)/PlaceTests.cs;$(Pretend)/StopTests.cs" LinkBase="RealFolders" />
+    <Compile Include="$(Pretend)/SyncTests.cs;$(Pretend)/Random*.cs;$(Pretend)/TroubleTests.cs;$(Pretend)/PlaceTests.cs;$(Pretend)/StopTests.cs;$(Pretend)/SequenceTests.cs" LinkBase="RealFolders" />
     <Compile Include="$(Pretend)/DocumentTests.cs;$(Pretend)/UnsentTests.cs;$(Pretend)/PauseTests.cs" LinkBase="RealFolders" />
   </ItemGroup>
 

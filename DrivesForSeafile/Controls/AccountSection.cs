@@ -232,10 +232,10 @@ public sealed partial class AccountSection : StackPanel
                 window,
                 UiText.Format("sign-out.title", ("name", AccountText.Title(Session))),
                 UiText.Get("sign-out.text"),
-                UiText.Get("account.sign-out")) is { } keepDownloaded)
+                UiText.Get("account.sign-out")) is { } downloaded)
         {
             IsHitTestVisible = false;
-            await RemovalDialog.TellWhatIsLeftAsync(window, await _accounts.RemoveAsync(Session, keepDownloaded));
+            await RemovalDialog.TellWhatIsLeftAsync(window, await _accounts.RemoveAsync(Session, downloaded));
         }
     }
 }

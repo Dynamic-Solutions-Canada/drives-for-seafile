@@ -95,18 +95,34 @@ public sealed class SyncClient(SeafileHttp http, string libraryId, ILibraryToken
             });
     }
 
-    private static async Task<TAnswer> AskRulesAsync<TAnswer>(
+    /// <summary>
+    /// Asks one question about several libraries. A library that the account can no longer open is left out, so that it
+    /// does not hide the answers about the others.
+    /// </summary>
+    private static async Task<TAnswer[]> AskRulesAsync<TAnswer>(
         SeafileHttp http,
         string path,
         IReadOnlyCollection<SyncClient> libraries,
-        JsonTypeInfo<TAnswer> type,
+        JsonTypeInfo<TAnswer[]> type,
         CancellationToken cancellation)
     {
         List<RulesQuestionJson> question = [];
 
         foreach (SyncClient client in libraries)
         {
-            question.Add(new RulesQuestionJson(client.LibraryId, await client.Token.GetAsync(cancellation).ConfigureAwait(false), Ts: 0));
+            try
+            {
+                question.Add(new RulesQuestionJson(client.LibraryId, await client.Token.GetAsync(cancellation).ConfigureAwait(false), Ts: 0));
+            }
+            catch (SeafileException e) when (!e.IsTemporary && e.Error != SeafileError.SignInRejected)
+            {
+                // Its own round finds out and says why.
+            }
+        }
+
+        if (question.Count == 0)
+        {
+            return [];
         }
 
         using HttpRequestMessage request = new(HttpMethod.Post, new Uri(http.Server, "seafhttp/repo/" + path))
@@ -300,7 +316,11 @@ public sealed class SyncClient(SeafileHttp http, string libraryId, ILibraryToken
             () => new HttpRequestMessage(HttpMethod.Put, AddressOf("commit/" + commit.Id)) { Content = Binary(new ByteArrayContent(commit.Contents)) },
             cancellation).ConfigureAwait(false);
         await SetHeadAsync(commit.Id, cancellation).ConfigureAwait(false);
-        return await GetHeadAsync(cancellation).ConfigureAwait(false);
+        string head = await GetHeadAsync(cancellation).ConfigureAwait(false);
+
+        // Something between here and the server can still give the answer from before. Following that would undo here what
+        // was just saved.
+        return head == commit.ParentId ? commit.Id : head;
     }
 
     /// <summary>
