@@ -206,6 +206,9 @@ public sealed class AccountSession : IAsyncDisposable
     /// <summary>The account's drives, for Explorer's menu.</summary>
     internal AccountDrives Shown => _drives;
 
+    /// <inheritdoc cref="AccountDrives.Look"/>
+    public void Look() => _drives.Look();
+
     /// <summary>Checks the server now.</summary>
     public void Refresh() => _drives.Refresh();
 

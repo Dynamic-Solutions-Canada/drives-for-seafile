@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
@@ -33,6 +34,12 @@ public sealed class SeafileHttp : IDisposable
     private const string SyncPath = "/seafhttp/";
 
     private const int ReadSize = 128 * 1024;
+
+    /// <summary>
+    /// How often to ask over a connection that stays open whether the server is still there, and how long to wait for its
+    /// answer. A connection that broke without a word, as when a laptop changes networks, is noticed that way.
+    /// </summary>
+    private static readonly TimeSpan SocketCheck = TimeSpan.FromSeconds(30);
 
     /// <summary>How much of an explanation to read, in bytes. It names one file at most.</summary>
     private const int LongestReason = 8 * 1024;
@@ -132,6 +139,44 @@ public sealed class SeafileHttp : IDisposable
     {
         byte[] body = await SendForBytesAsync(request, cancellation).ConfigureAwait(false);
         return ParseJson(body, type);
+    }
+
+    /// <summary>Opens a connection over which the server can send something at any time. The caller disposes of it.</summary>
+    /// <param name="path">Where, below the server's address.</param>
+    /// <param name="cancellation">Stops connecting. It does nothing to a connection that is open.</param>
+    /// <exception cref="SeafileException">The server could not be reached, or offers no such connection there.</exception>
+    internal async Task<WebSocket> OpenSocketAsync(string path, CancellationToken cancellation)
+    {
+        UriBuilder address = new(new Uri(Server, path)) { Scheme = Server.Scheme == Uri.UriSchemeHttps ? Uri.UriSchemeWss : Uri.UriSchemeWs };
+        ClientWebSocket socket = new();
+        socket.Options.KeepAliveInterval = SocketCheck;
+        socket.Options.KeepAliveTimeout = SocketCheck;
+
+        using CancellationTokenSource silence = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        silence.CancelAfter(_silenceLimit);
+
+        try
+        {
+            await socket.ConnectAsync(address.Uri, _client, silence.Token).ConfigureAwait(false);
+            return socket;
+        }
+        catch (Exception e)
+        {
+            socket.Dispose();
+            cancellation.ThrowIfCancellationRequested();
+
+            if (e is WebSocketException { InnerException: null })
+            {
+                throw new SeafileException(SeafileError.NotFound, "The server offers no such connection.", e);
+            }
+
+            if (e is WebSocketException || IsConnectionFailure(e, cancellation))
+            {
+                throw Unreachable(e.InnerException ?? e);
+            }
+
+            throw;
+        }
     }
 
     /// <summary>Reads JSON from the server, reporting anything unreadable as an unexpected answer.</summary>

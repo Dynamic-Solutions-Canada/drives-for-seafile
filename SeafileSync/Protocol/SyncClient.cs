@@ -172,6 +172,17 @@ public sealed class SyncClient(SeafileHttp http, string libraryId, ILibraryToken
         await GetBytesAsync(query, cancellation).ConfigureAwait(false);
     }
 
+    /// <summary>Asks for the token with which the server sends messages about this library. It lasts for some days.</summary>
+    /// <exception cref="SeafileException">The account may not read the library, or the server sends no messages.</exception>
+    internal async Task<string> GetMessageTokenAsync(CancellationToken cancellation = default)
+    {
+        byte[] body = await GetBytesAsync("jwt-token", cancellation).ConfigureAwait(false);
+
+        return SeafileHttp.ParseJson(body, MessagesJson.Default.MessageTokenJson).JwtToken is { Length: > 0 } messageToken
+            ? messageToken
+            : throw new SeafileException(SeafileError.UnexpectedAnswer, "The server gave no token for its messages.");
+    }
+
     /// <summary>Asks which commit the library is at now.</summary>
     public async Task<string> GetHeadAsync(CancellationToken cancellation = default)
     {

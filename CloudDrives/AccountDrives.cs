@@ -101,15 +101,26 @@ public sealed class AccountDrives : IAsyncDisposable
 {
     /// <summary>
     /// How often to ask whether anything changed. One small request covers every library. The official programs ask as
-    /// often.
+    /// often. A server that sends messages has the app ask sooner, see <see cref="ServerMessages"/>.
     /// </summary>
     private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30);
 
     /// <summary>How long to wait at least when a pause is about to end.</summary>
     private static readonly TimeSpan ShortestWait = TimeSpan.FromMilliseconds(50);
 
-    /// <summary>How often to ask which libraries there are, which is a larger answer and rarely changes.</summary>
-    private static readonly TimeSpan ListEvery = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// How often to ask which libraries there are, which is a larger answer and rarely changes. The server sends no message
+    /// about a new library or department. About a new name it does, and then the list is asked for at once.
+    /// </summary>
+    private static readonly TimeSpan ListEvery = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// How long to leave a drive alone that Windows did not take. Trying again and again can leave dead entries in Explorer.
+    /// </summary>
+    private static readonly TimeSpan RefusedDriveRests = TimeSpan.FromMinutes(5);
+
+    /// <summary>The longest wait before trying to reach the server again. Attempts are cheap, and nothing tells when it is back.</summary>
+    private static readonly TimeSpan LongestAbsence = TimeSpan.FromMinutes(1);
 
     /// <summary>How long the network takes to work after Windows says that it changed.</summary>
     private static readonly TimeSpan NetworkSettles = TimeSpan.FromSeconds(2);
@@ -141,6 +152,11 @@ public sealed class AccountDrives : IAsyncDisposable
     private readonly SyncedFolderSet _folders;
     private readonly GoneLibraries _gone;
     private readonly RulesWatch _rules;
+    private readonly ServerMessages _messages;
+
+    /// <summary>What each library was called when it was last synced, by its ID.</summary>
+    private readonly ConcurrentDictionary<string, string> _names = [];
+
     private readonly RetryDelay _retry = new();
 
     /// <summary>Spaces out attempts to make new folders into libraries while the server refuses.</summary>
@@ -172,6 +188,9 @@ public sealed class AccountDrives : IAsyncDisposable
     private Task _work = Task.CompletedTask;
     private long _nextList;
 
+    /// <summary>When to try drives again that Windows did not take.</summary>
+    private long _nextRefused;
+
     /// <summary>How reaching the server went, whatever the libraries are doing.</summary>
     private volatile DrivesStatus _serverStatus;
 
@@ -192,6 +211,9 @@ public sealed class AccountDrives : IAsyncDisposable
         _preferences = options.Preferences;
         _connections = new LibraryConnections(http, account, state);
         _rules = new RulesWatch(http);
+        _messages = new ServerMessages(http);
+        _messages.Changed += Wake;
+        _messages.ConnectionChanged += OnMessagesChanged;
         Author author = new(options.AccountName, options.Device.Id, options.Device.Name, options.Device.AppVersion);
         _services = new LibraryServices(state, new BlockCache(), _connections.For, options.Device, author, _slots);
         _gone = new GoneLibraries(IsRefusedAsync, options.BelieveGoneAfter);
@@ -248,10 +270,21 @@ public sealed class AccountDrives : IAsyncDisposable
         _work = Task.Run(RunAsync);
     }
 
+    /// <summary>
+    /// Asks the server now what is new, for when the person looks. Unlike <see cref="Refresh"/> it leaves alone what is waiting
+    /// after a failure, because looking must not interrupt anything.
+    /// </summary>
+    public void Look()
+    {
+        _nextList = 0;
+        Wake();
+    }
+
     /// <summary>Checks everything now, for when the person changed what is turned on, or asked for it.</summary>
     public void Refresh()
     {
         _nextList = 0;
+        _nextRefused = 0;
         _newLibraryRetry.Reset();
         TryAgainNow();
     }
@@ -466,6 +499,7 @@ public sealed class AccountDrives : IAsyncDisposable
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _connection.Dispose();
         await _stop.CancelAsync().ConfigureAwait(false);
+        await _messages.DisposeAsync().ConfigureAwait(false);
         await _work.ConfigureAwait(false);
         await _folders.DisposeAsync().ConfigureAwait(false);
 
@@ -633,8 +667,18 @@ public sealed class AccountDrives : IAsyncDisposable
             Logger.Info("The drives could not be brought up to date: {0} {1}", e.Error, e.Message);
             _nextList = 0;
             _isNotSecure = e.Error == SeafileError.NotSecure;
-            SetStatus(e.Error == SeafileError.SignInRejected ? DrivesStatus.SignedOut : DrivesStatus.Offline);
-            return _retry.Fail();
+            TimeSpan wait = _retry.Fail();
+
+            if (e.Error == SeafileError.SignInRejected)
+            {
+                // Only the person can change that, so nothing may have the app ask sooner.
+                _messages.Follow([]);
+                SetStatus(DrivesStatus.SignedOut);
+                return wait;
+            }
+
+            SetStatus(DrivesStatus.Offline);
+            return wait < LongestAbsence ? wait : LongestAbsence;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or COMException)
         {
@@ -725,6 +769,11 @@ public sealed class AccountDrives : IAsyncDisposable
 
         foreach (Drive drive in on.Values)
         {
+            if (FindObstacle(drive.Key)?.Kind == DriveObstacleKind.Refused && Environment.TickCount64 < _nextRefused)
+            {
+                continue;
+            }
+
             try
             {
                 MountedDrive mounted = await MountAsync(drive.Key, _options.LabelOf(drive)).ConfigureAwait(false);
@@ -734,6 +783,12 @@ public sealed class AccountDrives : IAsyncDisposable
             {
                 Logger.Warn(e.InnerException, e.Message);
                 _obstacles[drive.Key] = e.Obstacle;
+
+                if (e.Obstacle.Kind == DriveObstacleKind.Refused)
+                {
+                    _nextRefused = Environment.TickCount64 + (long)RefusedDriveRests.TotalMilliseconds;
+                }
+
                 Changed?.Invoke();
             }
             catch (Exception e) when (PlaceholderFolder.IsExpected(e))
@@ -878,7 +933,11 @@ public sealed class AccountDrives : IAsyncDisposable
             _nextList = 0;
         }
 
-        await _rules.UpdateAsync([.. heads.Keys.Where(ids.Contains).Select(_connections.For)], _stop.Token).ConfigureAwait(false);
+        SyncClient[] libraries = [.. heads.Keys.Where(ids.Contains).Select(_connections.For)];
+
+        // The connection for messages is never quiet, so it is not for one that costs money.
+        _messages.Follow(IsKeptFromConnection ? [] : libraries);
+        await _rules.UpdateAsync(libraries, _stop.Token).ConfigureAwait(false);
 
         if (_rules.Problem is { } problem)
         {
@@ -931,7 +990,7 @@ public sealed class AccountDrives : IAsyncDisposable
                 DriveObstacleKind.DiskMissing => Directory.Exists(Path.GetPathRoot(obstacle.Folder)),
                 DriveObstacleKind.InTheWay => DrivePlace.IsFree(obstacle.Folder),
 
-                // Only another attempt shows, and that comes with the next list of the libraries.
+                // Only another attempt shows, and that comes by itself.
                 _ => false,
             };
         }
@@ -1016,6 +1075,12 @@ public sealed class AccountDrives : IAsyncDisposable
             place.Refresh();
         }
 
+        foreach (MountedDrive drive in _mounted.Values)
+        {
+            drive.Libraries.Refresh();
+        }
+
+        _messages.TryNow();
         Wake();
     }
 
@@ -1068,9 +1133,9 @@ public sealed class AccountDrives : IAsyncDisposable
 
     private void OnPlaceChanged(SyncedPlace place, bool isRoundOver)
     {
-        if (isRoundOver && place.State.Trouble == LibraryTrouble.NotAllowed)
+        if (isRoundOver && (IsRenamed(place) || place.State.Trouble == LibraryTrouble.NotAllowed))
         {
-            // The account may have lost the right to change it, which the list of libraries tells.
+            // The list of libraries has its new name, and tells whether the account lost the right to change it.
             _nextList = 0;
             Wake();
         }
@@ -1080,6 +1145,34 @@ public sealed class AccountDrives : IAsyncDisposable
         }
 
         RaiseIfChanged();
+    }
+
+    /// <summary>
+    /// Whether a library has another name on the server than at the last round. It is not compared with the name of the
+    /// folder, which can be another one for good reasons.
+    /// </summary>
+    private bool IsRenamed(SyncedPlace place)
+    {
+        if (place.LibraryName is not { Length: > 0 } name)
+        {
+            return false;
+        }
+
+        string before = _names.GetOrAdd(place.LibraryId, name);
+        _names[place.LibraryId] = name;
+        return before != name;
+    }
+
+    private static void OnMessagesChanged(Exception? problem)
+    {
+        if (problem is null)
+        {
+            Logger.Info("The server says at once when something changes");
+        }
+        else
+        {
+            Logger.Info("The server does not say when something changes, so it is asked every {0} seconds: {1}", CheckEvery.TotalSeconds, problem.Message);
+        }
     }
 
     /// <summary>Announces a change once, however many events lead to it.</summary>

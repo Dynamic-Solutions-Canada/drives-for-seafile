@@ -44,6 +44,8 @@ For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. It first ru
 
 `live-tests/seafile-server/server.sh up` starts Seafile Professional on this machine only, with passwords made up on first start. `server.sh down` deletes it with everything in it. A server without a licence allows three people, so tests remove those they add.
 
+Its notification server is behind the same address, as in a real deployment: Caddy sends `/notification` there and everything else to Seafile (`live-tests/seafile-server/Caddyfile`).
+
 **Never point a test at a server that holds anything real.**
 
 ## Trying the app by hand

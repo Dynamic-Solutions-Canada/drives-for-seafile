@@ -55,6 +55,9 @@ internal abstract class SyncedPlace : IDisposable
     /// <summary>The state of the library on the server that the last complete round brought here.</summary>
     private string? _shownHead;
 
+    /// <summary>The state that the last round was started for, whether or not it is over.</summary>
+    private string? _startedHead;
+
     private bool _isAnnounced;
 
     /// <param name="services">What all of the account's libraries share.</param>
@@ -85,6 +88,9 @@ internal abstract class SyncedPlace : IDisposable
     public abstract string Path { get; }
 
     public string LibraryId => _client.LibraryId;
+
+    /// <inheritdoc cref="LibrarySync.LibraryName"/>
+    public string? LibraryName => _sync.LibraryName;
 
     /// <summary>False when the account may only look at the library.</summary>
     public bool CanWrite { get; }
@@ -299,10 +305,12 @@ internal abstract class SyncedPlace : IDisposable
 
         if (!_round.IsCompleted)
         {
-            _isDue = _isNoticed;
+            // What came in after it started is not in it, whichever side it is from.
+            _isDue = _isNoticed || head != _startedHead;
         }
         else if (_retry.IsOver && (_isDue || head != _shownHead || _sync.HasWork))
         {
+            _startedHead = head;
             _round = Task.Run(() => RunAsync(head, isLast: false));
         }
     }

@@ -1,0 +1,15 @@
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	handle_path /notification* {
+		rewrite * {uri}
+		reverse_proxy notifications:8083
+	}
+
+	handle {
+		reverse_proxy seafile:80
+	}
+}

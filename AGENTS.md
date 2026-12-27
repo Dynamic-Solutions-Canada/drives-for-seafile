@@ -19,6 +19,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | Syncing both ways: rounds, second copies, held deletions | `SeafileSync/Sync/`, starting at `LibrarySync.cs`; where a round looks in `NoticedFolders.cs`; sending contents in `FileUploads.cs`; the records it compares are in `SeafileSync/Trees/` |
 | Locks and folder rights: what the server says, open documents, what a menu offers | `SeafileSync/Sync/RulesWatch.cs`, `DocumentLocks.cs`, `LockChoice.cs`; what they hold back in `ChangeRules.cs`, `HeldChanges.cs`, `ItemProtection.cs` |
 | Finding a server that sends visitors on | `SeafileSync/Web/ServerFinder.cs` |
+| Hearing from the server that something changed | `SeafileSync/Protocol/ServerMessages.cs`, `MessageSession.cs`; what it leads to in `CloudDrives/AccountDrives.cs` |
 | What is remembered between runs | `SeafileSync/Local/StateDatabase.cs` |
 | Reading and sending files in parts, and giving memory back afterwards | `SeafileSync/Contents/`, for the memory `QuietMemory.cs` |
 | One account's drives: when to check, what to show | `CloudDrives/AccountDrives.cs` |
@@ -65,6 +66,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 - **Windows does not list a drive whose folder is missing,** although it still has it. `MountedDrive.MountAsync` looks for the folder first and asks again.
 - **What the app remembers has a version** (`StateDatabase`). Until the first release a new one starts afresh; from then on it has to convert the old one.
 - **Taking a drive away deletes everything in it that is not downloaded.** Never do it because something is missing from an answer.
+- **A message from the server only says when to ask.** Nothing may depend on one: many servers send none.
 - **`AccountService` belongs to the interface's thread.** `AccountDrives` does its work on its own and raises `Changed` from any thread.
 - **The app's name shows only in the Store, the list of apps and the settings window.** Everything else says "Seafile": use `AboutContent.ShownName`.
 - Drive labels are "Seafile" and "Seafile - <department>", never with the person's, the server's or the app's name.

@@ -118,6 +118,8 @@ public sealed class LibrarySync : IDisposable
     /// <summary>Whether it was read since the start. The first round looks everywhere in any case.</summary>
     private bool _isListKnown;
 
+    private volatile string? _libraryName;
+
     private volatile SyncChoices _choices = new();
 
     private volatile ChangeRules _rules = ChangeRules.None;
@@ -175,6 +177,12 @@ public sealed class LibrarySync : IDisposable
     }
 
     public string LibraryId => _client.LibraryId;
+
+    /// <summary>
+    /// What the library is called, as the state says that the last round saw. Null before the first one. Someone who renames
+    /// a library makes a new state of it.
+    /// </summary>
+    public string? LibraryName => _libraryName;
 
     public void Dispose()
     {
@@ -687,6 +695,7 @@ public sealed class LibrarySync : IDisposable
     {
         headId ??= await _client.GetHeadAsync(cancellation).ConfigureAwait(false);
         Commit present = await _client.GetCommitAsync(headId, cancellation).ConfigureAwait(false);
+        _libraryName = present.LibraryName;
 
         if (await SaveRecord.FinishLastAsync(_client, present, _synced, _local, cancellation).ConfigureAwait(false))
         {

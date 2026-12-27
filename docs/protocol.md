@@ -56,6 +56,7 @@ These are under `seafhttp/repo/<library>/` and use the header `Seafile-Repo-Toke
 | `POST recv-fs/` | Sending folder and file records, bundled as below |
 | `PUT commit/<id>` | Sending a new state |
 | `PUT commit/HEAD/?head=<id>` | Making it the library's present state |
+| `GET jwt-token` | A token for the messages about this library, as `jwt_token`. It lasts for 72 hours |
 | `PUT lock-file?p=/<path>`, `PUT unlock-file?p=/<path>` | Locking a file for everyone else, and ending that |
 | `POST seafhttp/repo/locked-files`, `POST seafhttp/repo/folder-perm` | Which files are locked, and which folders have rights of their own, in several libraries at once. The body lists each library with its token |
 
@@ -75,6 +76,25 @@ Only the Professional edition has them. The others answer 404 to both questions,
 - **The server refuses a whole save** with 403 when anything in it changes the contents of a file that someone else locked, or anything in a folder that may only be read. The message names the file or folder. So the app leaves such changes out beforehand, or one of them would hold up everything else.
 - The server does let anyone delete or rename a file that someone else locked. The app does not.
 - Both questions can carry `ts`, the time of the server's last answer, to be told only of news. **The app always sends 0,** which asks for everything: the time is in whole seconds, and of two files locked in the same second the server may never tell of the second one.
+
+## Messages about changes
+
+A server can have a notification server, which says what changed over a WebSocket at `/notification`, below the server's address. One without it answers with an error, or with a web page. `GET /notification/ping` answers `{"ret": "pong"}` where there is one.
+
+The app sends `{"type": "subscribe", "content": {"repos": [{"id": "<library>", "jwt_token": "<token>"}]}}` for each library, and the same with `unsubscribe` and no token. The server ends the connection for any other type. It sends:
+
+| `type` | When | In `content` |
+| --- | --- | --- |
+| `repo-update` | The library has a new state, also when it was only renamed | `repo_id`, `commit_id` |
+| `file-lock-changed` | A file was locked or unlocked | `repo_id`, `path`, `change_event`, `lock_user` |
+| `folder-perm-changed` | A folder has other rights. Only those are told whose rights they are | `repo_id`, `path`, `perm` and more |
+| `comment-update` | Someone wrote a comment. The app passes it over | |
+| `jwt-expired` | The token ended, or was never good | `repo_id` |
+
+- The server's answers are up to date by the time a message arrives, the name in `api2/repos/` included.
+- After `jwt-expired` the app asks for a new token. When one ends within 5 minutes, it leaves that library alone until the next connection, because such a server takes none.
+- The server sends a ping every second and ends the connection when no answer comes for 5 seconds. .NET answers by itself, but only while something reads from the connection.
+- Nothing tells of a new library, or of one that was deleted, shared or no longer shared.
 
 ## How a library is stored
 

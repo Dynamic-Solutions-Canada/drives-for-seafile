@@ -73,6 +73,9 @@ public sealed partial class SettingsWindow : Window
         }
 
         WindowChrome.BringToFront(_instance);
+
+        // Whoever opens it wants to see how things are now, not at the last check.
+        MainWindow.Accounts.Look();
     }
 
     private void Relabel()

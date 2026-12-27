@@ -25,7 +25,6 @@ services:
   seafile:
     image: seafileltd/seafile-pro-mc:13.0.32
     mem_limit: 3g
-    ports: ["127.0.0.1:18950:80"]
     volumes: [data:/shared]
     environment: &seafile
       SEAFILE_MYSQL_DB_HOST: db
@@ -50,7 +49,7 @@ services:
       ENABLE_SEADOC: "false"
       ENABLE_NOTIFICATION_SERVER: "true"
       INNER_NOTIFICATION_SERVER_URL: http://notifications:8083
-      NOTIFICATION_SERVER_URL: http://127.0.0.1:18951
+      NOTIFICATION_SERVER_URL: http://127.0.0.1:18950/notification
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
@@ -58,7 +57,6 @@ services:
   notifications:
     image: seafileltd/notification-server:13.0-latest
     mem_limit: 256m
-    ports: ["127.0.0.1:18951:8083"]
     volumes: [notification-logs:/shared/seafile/logs]
     environment:
       <<: *seafile
@@ -66,6 +64,14 @@ services:
     restart: on-failure
     depends_on:
       db: { condition: service_healthy }
+
+  # Programs only know the server's one address. As in a real deployment, this sends what is for the notification server on.
+  proxy:
+    image: caddy:2.11.9-alpine
+    mem_limit: 256m
+    ports: ["127.0.0.1:18950:80"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    depends_on: [seafile, notifications]
 
 volumes:
   db:

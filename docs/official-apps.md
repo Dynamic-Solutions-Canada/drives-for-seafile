@@ -18,7 +18,7 @@ This is where people had the most trouble with the official programs.
 | Only DOCX, XLSX and PPTX were [locked dependably](https://forum.seafile.com/t/15279) | Every document counts for which Microsoft Office, LibreOffice or WPS makes its small file, whatever its ending |
 | "File is locked" notices all day long | No notices. The app shows it only where someone looks |
 | A setting to sync the `~$` files did more harm than good | They are never sent, and there is no setting |
-| Newer locks showed up late | Asked every 30 seconds. See "push connection" below |
+| Newer locks showed up late | The server says so at once when it can. Otherwise asked every 30 seconds |
 
 Not locked by itself: drawings and layouts in AutoCAD and InDesign, and Access databases. Their marker files are recognised and stay on the PC, but do not lock anything yet. Locking by hand works for every file.
 
@@ -64,7 +64,7 @@ Known from the official programs and not tried here, or not solved.
 
 ## What they have and this app does not
 
-Built since this list was made: share links, older versions of a file, pictures without downloading, pausing, a list of what waits to be sent, syncing ordinary folders, and leaving out what `seafile-ignore.txt` says in those.
+Built since this list was made: news from the server at once instead of every 30 seconds, share links, older versions of a file, pictures without downloading, pausing, a list of what waits to be sent, syncing ordinary folders, and leaving out what `seafile-ignore.txt` says in those.
 
 "Most wanted" means that their users ask for it, whether they have it or not.
 
@@ -72,7 +72,6 @@ Built since this list was made: share links, older versions of a file, pictures 
 | --- | --- | --- |
 | Files and folders to leave out of drives, such as `node_modules` | Most wanted for SeaDrive | Later. Synced folders do it already |
 | Who has locked a file | sync client | **Next.** In Explorer's Status column |
-| Push connection: news from the server at once instead of every 30 seconds | both, when the server offers it | Later: also makes locks show up at once |
 | Search on the server | both, on Professional servers | Later |
 | Speed limits | both | Later, if someone needs it |
 | Links from the website that open a file here (`seafile://`) | both | Later. Any web page can send one, so each has to be checked strictly |

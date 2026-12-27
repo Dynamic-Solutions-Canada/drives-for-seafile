@@ -28,6 +28,9 @@ public sealed partial class DrivesFlyout : Window
         Refresh();
         _controller = new FlyoutController(this, WindowRoot, WidthDip);
         _controller.Opening += Refresh;
+
+        // Whoever looks wants to see how things are now, not at the last check.
+        _controller.Opening += _accounts.Look;
         _accounts.Changed += OnChanged;
         UiText.Changed += OnChanged;
     }

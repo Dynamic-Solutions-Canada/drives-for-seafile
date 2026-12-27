@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using NLog;
+using SeafileSync.Http;
 using SeafileSync.Local;
 using SeafileSync.Objects;
 using SeafileSync.Sync;
@@ -25,6 +27,12 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
     /// <summary>The libraries by folder name. Replaced as a whole, so that readers need no lock.</summary>
     private volatile IReadOnlyDictionary<string, LibraryFolder> _libraries = new Dictionary<string, LibraryFolder>();
+
+    /// <summary>
+    /// Spaces out attempts to rename or protect the folder of a library while a program has something in it open. Each attempt
+    /// interrupts what the library is sending.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, RetryDelay> _reopening = [];
 
     /// <summary>Folders that are no library yet, and since when.</summary>
     private Dictionary<string, DateTime> _looseSince = [];
@@ -146,7 +154,8 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
             if (current.GetValueOrDefault(library.Id) is { } shown)
             {
-                LibraryFolder now = shown.Name == name && shown.CanWrite == library.CanWrite
+                bool isAsWanted = shown.Name == name && shown.CanWrite == library.CanWrite;
+                LibraryFolder now = isAsWanted || _reopening.GetValueOrDefault(library.Id) is { IsOver: false }
                     ? shown
                     : await ReopenAsync(shown, name, library.CanWrite).ConfigureAwait(false);
                 next[now.Name] = now;
@@ -218,6 +227,9 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         using OpenedItem? item = OpenedItem.Open(Path.Combine(folder, folderName), Others.MayWrite);
         item?.Become(PlaceholderIdentity.ForFolder(libraryId, SyncedTree.Top), isSame: true);
     }
+
+    /// <summary>Has the next <see cref="SetAsync"/> try at once what a program was in the way of.</summary>
+    public void Refresh() => _reopening.Clear();
 
     public async Task StopAsync()
     {
@@ -373,9 +385,12 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
             {
                 Protect(Path.Combine(folder, folderName), canWrite);
             }
+
+            _reopening.TryRemove(shown.LibraryId, out _);
         }
         catch (Exception e) when (PlaceholderFolder.IsExpected(e))
         {
+            _reopening.GetOrAdd(shown.LibraryId, _ => new RetryDelay()).Fail();
             Logger.Warn(e, "A library's folder could not be renamed or protected yet");
         }
 

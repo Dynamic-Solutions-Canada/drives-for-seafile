@@ -11,6 +11,9 @@ namespace CloudDrives.Tests;
 /// </summary>
 internal sealed class DriveScenarios(TestServer administrator, TestServer person, HostControl host) : DriveUse(host)
 {
+    /// <summary>How long something may take that the server tells of by itself, in seconds. Asking takes up to 30.</summary>
+    private const int Soon = 8;
+
     public (string Name, Func<Task> Body)[] All =>
     [
         ("the main drive is called Seafile and is the only one at first", OnlyTheMainDrive),
@@ -20,6 +23,8 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         ("a library that is shared to read only refuses every change", IsReadOnly),
         ("a drive that was only half made is shown, or goes", MendsHalfMadeDrives),
         ("changes on the server show up", ShowsChanges),
+        ("changes, locks and new names on the server show within seconds without anyone asking", ShowsChangesAtOnce),
+        ("a library keeps its old name while something in it is open, and goes on syncing", RenamesOnceNothingIsOpen),
         ("a file that is open is changed once it is closed", WaitsForAnOpenFile),
         ("always keep downloads, and freeing up space drops the contents", KeepsAndFrees),
         ("a department's drive comes and goes", TurnsADepartmentOnAndOff),
@@ -309,6 +314,54 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         Same(["Seafile"], RegisteredLabels(), "drives registered with Windows after turning it off");
         Check(Directory.Exists(Main), "the main drive is untouched");
         Equal("written just before", await person.ReadAsync(library, "last.txt"), "the last change made it to the server first");
+    }
+
+    private async Task ShowsChangesAtOnce()
+    {
+        string library = await person.CreateLibraryAsync("Prompt");
+        await person.UploadAsync(library, "first.docx", "first"u8.ToArray());
+        string folder = await LibraryAsync("Prompt");
+        await RefreshUntilAsync(() => File.Exists(Path.Combine(folder, "first.docx")), "the folder is listed");
+        Equal("first", File.ReadAllText(Path.Combine(folder, "first.docx")), "contents");
+
+        // The drives ask by themselves after half a minute. Until then only the server's own message can tell them.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        await person.UploadAsync(library, "second.txt", "second"u8.ToArray());
+        await Wait.UntilAsync(() => File.Exists(Path.Combine(folder, "second.txt")), "a new file is there", Soon);
+
+        await person.ShareAsync(library, administrator, "rw");
+        await administrator.SetLockAsync(library, "first.docx", true);
+        await Wait.UntilAsync(() => File.GetAttributes(Path.Combine(folder, "first.docx")).HasFlag(FileAttributes.ReadOnly), "a file that someone else locked is protected", Soon);
+        await administrator.SetLockAsync(library, "first.docx", false);
+        await Wait.UntilAsync(() => !File.GetAttributes(Path.Combine(folder, "first.docx")).HasFlag(FileAttributes.ReadOnly), "it is free again", Soon);
+
+        string renamed = Path.Combine(Main, "Prompt, renamed");
+        await person.RenameLibraryAsync(library, "Prompt, renamed");
+        await Wait.UntilAsync(() => Directory.Exists(renamed) && !Directory.Exists(folder), "the library has its new name", Soon);
+        Check(IsHere(Path.Combine(renamed, "first.docx")), "what was downloaded is still here");
+    }
+
+    private async Task RenamesOnceNothingIsOpen()
+    {
+        string library = await person.CreateLibraryAsync("In use");
+        await person.UploadAsync(library, "open.txt", "open"u8.ToArray());
+        string folder = await LibraryAsync("In use");
+        string renamed = Path.Combine(Main, "In use no more");
+
+        using (FileStream open = File.OpenRead(Path.Combine(folder, "open.txt")))
+        {
+            open.ReadByte();
+            await person.RenameLibraryAsync(library, "In use no more");
+            await RefreshUntilAsync(async () => await Host.SendAsync("status") == "UpToDate", "the drives heard of it");
+            File.WriteAllText(Path.Combine(folder, "made meanwhile.txt"), "meanwhile");
+            await Wait.UntilAsync(async () => await person.ReadAsync(library, "made meanwhile.txt") == "meanwhile", "a file made meanwhile is on the server");
+            await person.UploadAsync(library, "sent meanwhile.txt", "sent"u8.ToArray());
+            await Wait.UntilAsync(() => File.Exists(Path.Combine(folder, "sent meanwhile.txt")), "one from the server is here");
+            Check(!Directory.Exists(renamed), "the old name while something is open");
+        }
+
+        await RefreshUntilAsync(() => Directory.Exists(renamed) && !Directory.Exists(folder), "the new name once nothing is open");
+        Equal("meanwhile", File.ReadAllText(Path.Combine(renamed, "made meanwhile.txt")), "what was made meanwhile");
     }
 
     private async Task FollowsLibraries()

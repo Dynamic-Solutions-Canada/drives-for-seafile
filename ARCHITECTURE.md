@@ -41,7 +41,7 @@ A synced folder is an ordinary folder of the person's, such as Documents, that i
 
 `LibrarySync` does this for one library. It remembers the **synced tree**: every item that was last the same on both sides, each with a key that it keeps when it is renamed or moved. Comparing each side with that tree tells what changed on which side. Without it, a file that is on one side only could be new there or deleted on the other, and guessing wrong loses it.
 
-1. A round starts when the server's state moved on (one request asks about all libraries every 30 seconds), or when `ChangeWatcher` saw a change here and things have been quiet for 2 seconds.
+1. A round starts when the server's state moved on (the server says so at once, or one request about all libraries finds out every 30 seconds), or when `ChangeWatcher` saw a change here and things have been quiet for 2 seconds.
 2. `LocalScan` looks at the folders in which something changed, `RemoteChange` at what differs on the server. Placeholders carry their key, so a renamed or moved item is recognised and keeps its download.
 3. `Puller` makes the server's changes here first. An item that also changed here is kept: a file that was edited on both sides stays as a second copy.
 4. `Pusher` then sends what changed here, as one saved state per portion. `SaveRecord` notes each save beforehand, so that after a crash or a lost connection the next round finds out whether it went through.
@@ -52,9 +52,18 @@ Files that a program keeps open, as Word does, are sent too once their contents 
 
 `FileUploads` sends the contents of new and changed files, up to six small ones side by side, before the save that names them.
 
+## Hearing of changes
+
+`ServerMessages` keeps a connection to the server open, over which it says that something changed: a file, a library's name, a lock or a folder's rights. The app then asks what it always asks, only sooner. So a message carries no news itself, and a wrong or missing one can do no harm.
+
+- **Not every server has this.** It is a part of its own, the notification server, that whoever runs the server has to turn on. Without it everything works as well and shows up later. The log says at the start which it is.
+- **There is no message for new libraries, departments, and libraries that are shared or no longer shared.** The app asks for the list every minute, and whenever its window or the popup over the tray icon opens.
+- **A new name is noticed in the library's state.** Renaming a library makes a new state that has the name in it. When a round finds another name than the last one did, the list is asked for at once and the folder follows (`AccountDrives`). While a program has something in the library open, Windows does not let its folder be renamed.
+- **There is no such connection while a metered one is not to be used,** because it is never quiet: the server asks every second whether the computer is still there.
+
 ## Locks
 
-Only servers of the Professional edition have them. `RulesWatch` asks every 30 seconds, for all libraries at once, which files are locked and which folders have rights of their own.
+Only servers of the Professional edition have them. `RulesWatch` asks, for all libraries at once and whenever the app looks for changes, which files are locked and which folders have rights of their own.
 
 - **Opening an Office document locks it for everyone else.** Office puts a small file beside a document that is open, and `DocumentLocks` finds the document by it. The lock ends once the document is closed and its last changes are on the server, not before. After a crash the app notices that the document is not open any more and ends the lock.
 - **Explorer's menu locks and unlocks any file.** Such a lock stays until someone ends it, or the server does. The command runs in the app and not in Explorer (`CloudDrives/Explorer/`). While the app is closed, Windows starts it for a few seconds only to hear that there is nothing to offer.
@@ -127,7 +136,9 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 
 | Limit | Value | What happens |
 | --- | --- | --- |
-| Looking for changes on the server | every 30 seconds | A change there shows up that much later at most |
+| Looking for changes on the server, and for what is locked | at once when the server says so, and every 30 seconds in any case | Without the server's messages, a change or someone else's lock shows up that much later at most |
+| Looking because of the server's messages | every 2 seconds at most | Someone who saves many times in a row does not keep every other computer busy |
+| The connection for those messages | tried again after 30, 60, 120 and then every 300 seconds, or at once from the tray menu. Checked every 30 seconds | Until it is back the app only asks every 30 seconds. While it is open, the server and the app exchange a few bytes every second |
 | Sending changes made here | after 2 seconds of quiet, 10 at most | |
 | Space on the disk that downloads leave free | 1 GB | An online file that does not fit is refused, and the Drives page says why until there is room |
 | Files deleted within 10 minutes | 500 | More are held until the person agrees or takes it back, also over a restart. The tray icon and the page of the drive or folder ask. In a synced folder this counts for deletions on the server too |
@@ -140,7 +151,6 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Files sent side by side | 6 in each library, those over 1 MB one at a time | |
 | Libraries synced side by side | 3 | One large upload does not hold up the others |
 | Looking through a whole library for changes that Windows did not report | every 6 hours, and when Windows says it lost some | |
-| Asking what is locked | every 30 seconds | Someone else's lock shows up here that much later at most |
 | A document counts as open with nothing but Office's small file beside it | 30 seconds | After a crash that file stays behind, and must not lock the document for ever |
 | A lock that ran out while the document is open | taken again if it had lasted for more than 1 hour | One that ended sooner was ended by a person, and stays ended |
 | A change the server refused for a reason it had not announced | tried again after 5 minutes | Everything else is saved meanwhile |
@@ -153,8 +163,9 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Links to share | One for each item, set by the server. No password and no end unless chosen | An expired link is replaced when a new one is made |
 | A new folder at the top of the main drive becomes a library | after 30 seconds under the same name, 2 minutes when it is empty | Nobody gets a library called "New folder" |
 | Sending the last changes before a drive is taken away | 60 seconds | What was not sent stays on this PC |
-| Looking for new libraries, and noticing that the server ended a sign-in | every 5 minutes, or at once from the tray menu | |
-| Server cannot be reached | tried again after 30, 60, 120 and then every 300 seconds | The tray icon fades. Downloaded files keep working |
+| Looking for new libraries, departments and rights to a library, and noticing that the server ended a sign-in | every minute, and at once from the tray menu or when a window of the app opens | |
+| A renamed library that a program has something in open | tried again after 30, 60, 120 and then every 300 seconds, or at once from the tray menu | It keeps its old name until then. Each attempt interrupts what the library is sending |
+| Server cannot be reached | tried again after 30 seconds and then every minute | The tray icon fades. Downloaded files keep working |
 | An account that could not be opened, because its data is in use or damaged | tried again every 30 seconds | The settings window says so, and the other accounts go on |
 | Nothing moves in the middle of an upload | 60 seconds, and 3 minutes for the answer once everything was sent | It is tried again. A slow line that goes on is never cut off |
 | States of a library looked back through, to tell a server that was put back from a backup | 200, and as many from before the last one seen once 50 in a row look older | Beyond that the app takes the server's word |

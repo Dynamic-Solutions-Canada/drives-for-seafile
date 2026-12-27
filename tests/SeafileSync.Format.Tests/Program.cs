@@ -9,6 +9,7 @@ return await Harness.RunAsync(
     .. ChangeTests.All,
     .. BlockCacheTests.All,
     .. ClientTests.All,
+    .. MessageTests.All,
     .. PieceTests.All,
     .. StateTests.All,
     .. SyncTests.All,

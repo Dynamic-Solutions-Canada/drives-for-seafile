@@ -233,6 +233,15 @@ public sealed class AccountService
     /// <summary>Every account that is not being signed out of, also those that could not be opened.</summary>
     private IEnumerable<SavedAccount> Listed => _sessions.Select(session => session.Saved).Concat(_unopened);
 
+    /// <inheritdoc cref="AccountDrives.Look"/>
+    public void Look()
+    {
+        foreach (AccountSession session in _sessions)
+        {
+            session.Look();
+        }
+    }
+
     /// <summary>Checks every server now.</summary>
     public void Refresh()
     {
