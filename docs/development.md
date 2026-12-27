@@ -71,7 +71,7 @@ Install the development package in a throwaway session of the test VM, as `live-
 
 The [release skill](../.agents/skills/release/SKILL.md) has the whole procedure. In short: approved notes in `release-notes/<version>.md`, one commit with the version and the notes, a tag `v<version>`, and CI creates a GitHub release with the notes and no download.
 
-`ci.yml` runs `npm run validate` for every push to `main` and every pull request, and compiles the app on Windows when something it is built from changed. `build-msix.yml` does the same for a tag and proves that the package can be built. Neither runs the live tests, which need the throwaway server and the test VM.
+`ci.yml` runs `npm run validate` for every push to `main` and every pull request, and compiles the app on Windows when something it is built from changed. `build-msix.yml` does the same for a tag and proves that the package can be built. Neither runs the live tests, which need the throwaway server and the test VM. `codeql.yml` looks for security faults in the code and the workflows, for every push to `main`, every pull request and once a week. It leaves out the kits in `external/`, which are scanned in their own repositories.
 
 ## Version and package
 
