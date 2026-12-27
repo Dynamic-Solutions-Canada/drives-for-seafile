@@ -16,11 +16,11 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | Sync requests and stored formats | `SeafileSync/Protocol/`, `SeafileSync/Objects/`, described in `docs/protocol.md` |
 | Which library is in which drive, and drive names | `SeafileSync/Drives/` |
 | Names Windows cannot hold, and files to leave out | `SeafileSync/Local/LocalNames.cs`, `SeafileSync/Trees/FolderView.cs` |
-| Syncing both ways: rounds, second copies, held deletions | `SeafileSync/Sync/`, starting at `LibrarySync.cs`; sending contents in `FileUploads.cs`; the records it compares are in `SeafileSync/Trees/` |
+| Syncing both ways: rounds, second copies, held deletions | `SeafileSync/Sync/`, starting at `LibrarySync.cs`; where a round looks in `NoticedFolders.cs`; sending contents in `FileUploads.cs`; the records it compares are in `SeafileSync/Trees/` |
 | Locks and folder rights: what the server says, open documents, what a menu offers | `SeafileSync/Sync/RulesWatch.cs`, `DocumentLocks.cs`, `LockChoice.cs`; what they hold back in `ChangeRules.cs`, `HeldChanges.cs`, `ItemProtection.cs` |
 | Finding a server that sends visitors on | `SeafileSync/Web/ServerFinder.cs` |
 | What is remembered between runs | `SeafileSync/Local/StateDatabase.cs` |
-| Reading and sending files in parts | `SeafileSync/Contents/` |
+| Reading and sending files in parts, and giving memory back afterwards | `SeafileSync/Contents/`, for the memory `QuietMemory.cs` |
 | One account's drives: when to check, what to show | `CloudDrives/AccountDrives.cs` |
 | What the person chose about syncing, and whether the connection is metered | `SeafileSync/Sync/SyncChoices.cs`; `CloudDrives/SyncPreferences.cs`, `MeteredConnection.cs` |
 | Syncing ordinary folders: recognising files, downloads, what may be chosen | `SeafileSync/Folders/`, `SeafileSync/Sync/PairedFolder.cs`; what to leave out in `Local/IgnoreRules.cs` and `Sync/LeftOutRules.cs`, with `Local/ProgramShortcut.cs`; other sync programs in `Folders/OtherSyncProgram.cs` |
@@ -28,7 +28,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | Windows' own folders such as Documents, and the kind of disk a folder is on | `CloudDrives/UsualFolders.cs`, `DiskKind.cs` |
 | What libraries in drives and synced folders have in common: rounds, locks, notices | `CloudDrives/SyncedPlace.cs`; which libraries are gone in `GoneLibraries.cs` |
 | One drive and its libraries, new libraries, renamed ones | `CloudDrives/MountedDrive.cs`, `LibrarySet.cs`, `LibraryFolder.cs` |
-| Taking drives and libraries away without losing files | `CloudDrives/DriveRemoval.cs`, `LeftBehind.cs`; what the app asks first in `DrivesForSeafile/Controls/RemovalDialog.cs` |
+| Taking drives and libraries away without losing files | `CloudDrives/DriveRemoval.cs`, `LeftBehind.cs`, `RecycleBin.cs`, `FolderContents.cs`; what the app asks first in `DrivesForSeafile/Controls/RemovalDialog.cs` |
 | Where drives are kept, folders that are in the way, and one that was renamed | `CloudDrives/DrivePlace.cs`, `LostFolder.cs` |
 | Answering Windows | `CloudDrives/DriveConnection.cs`, `Question.cs`, `NoContents.cs` for a drive that is being taken away; refusing downloads on a full disk in `DiskRoom.cs` |
 | Commands in Explorer's menu, and pictures of online files | `CloudDrives/Explorer/`; the app's texts and class IDs for them in `DrivesForSeafile/Services/ExplorerCommands.cs` |
@@ -84,6 +84,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | [docs/known-faults.md](docs/known-faults.md) | Changing how files are synced, or meeting a fault that may be known elsewhere | What went wrong in other sync programs, and where this app stands |
 | [docs/official-apps.md](docs/official-apps.md) | Choosing what to build next, or building what the official programs have | Features and known faults to compare with |
 | [docs/development.md](docs/development.md) | Building, testing, packaging | Commands, tests, package |
+| [Release skill](.agents/skills/release/SKILL.md) | The user asks for a release | `release-notes/`, `.github/workflows/build-msix.yml` |
 | [WinUI App Kit README](external/winui-app-kit/README.md) | Using any kit API or shared XAML | `external/winui-app-kit/**` (read only) |
 
 ## Keeping docs current

@@ -10,7 +10,7 @@
 
 Seafile has two Windows programs: one that shows libraries as a drive, and one that keeps folders on the PC in sync. Drives for Seafile is being made to replace both with one app and a tidier layout.
 
-**Early development.** Drives and synced folders work. It has only been used with test servers so far, and there is no release.
+**Early development.** Drives and synced folders work, and 0.1.0 is the first release. Until now it has been tested almost only with test servers, so keep a backup of anything important.
 
 ## Features
 
@@ -30,7 +30,9 @@ Seafile has two Windows programs: one that shows libraries as a drive, and one t
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the plan.
 
-## Requirements
+## Get it
+
+The app is not in the Microsoft Store yet, and there is no download. The [development guide](docs/development.md) says how to build and install it. It needs:
 
 - Windows 11 on x64 or ARM64
 - An account on a Seafile server. It is tested with Seafile Professional 13

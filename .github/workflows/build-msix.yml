@@ -1,0 +1,140 @@
+name: Build and Package
+
+# Nothing built here is published, anywhere. The packages are signed with a certificate made for the
+# run and thrown away, so nobody could install them. Without a package there is no working product:
+# Windows only takes drives and the commands in Explorer's menu from an installed package. Until the
+# app is in the Microsoft Store, `npm run install:desktop` is the way to install it.
+#
+# A v* tag also gets a GitHub release that holds only the notes (REL-5, DIST-5).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+# Creates a GitHub Release, so a run in progress is never cancelled.
+concurrency:
+  group: build-msix-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # CI-4: the same gate a developer runs, before anything is built or released.
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The gate runs winui-app-kit's scripts (dotnet, run-tests, check-gitignore).
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # check:icons runs devkit, which needs Node 22.12 or later, below 25 (the kit's Store workflow uses 24).
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          # package.json only wraps scripts, so there is no lockfile to cache by.
+          package-manager-cache: false
+
+      - name: Validate
+        run: npm run validate
+
+  build:
+    needs: validate
+    runs-on: windows-2025
+    # A self-contained publish, makepri, makeappx and signing.
+    timeout-minutes: 45
+
+    strategy:
+      matrix:
+        platform: [x64, ARM64]
+
+    env:
+      PLATFORM: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # The only automatic check that the manifest, the resources, the package and signing all still
+      # work. The certificate is made for this run, with a random password that is never stored (DIST-2).
+      - name: Build MSIX
+        shell: pwsh
+        run: |
+          $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+          Write-Host "::add-mask::$password"
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=DrivesForSeafile-CI" `
+            -KeyUsage DigitalSignature -CertStoreLocation "Cert:\CurrentUser\My" `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+          $pfx = Join-Path $env:RUNNER_TEMP "ci-signing.pfx"
+          Export-PfxCertificate -Cert $cert -FilePath $pfx `
+            -Password (ConvertTo-SecureString -String $password -Force -AsPlainText) | Out-Null
+          Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
+          # winui-app-kit's packaging script, driven by windows-build.json, run from the repo root.
+          & "external/winui-app-kit/build/build-msix.ps1" -Platform $env:PLATFORM -TrustedPfxPath $pfx -TrustedPfxPassword $password
+          $buildExit = $LASTEXITCODE
+          Remove-Item $pfx -Force
+          if ($buildExit -ne 0) { Write-Error "build-msix failed"; exit 1 }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    # Nothing passes between the jobs, but a tag gets no release if its package does not build.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read release notes
+        id: notes
+        run: |
+          CURRENT_TAG="${GITHUB_REF#refs/tags/}"
+          NOTES="release-notes/${CURRENT_TAG#v}.md"
+          # REL-6: never fall back to commit subjects or generated notes.
+          if [ ! -s "$NOTES" ]; then echo "::error::Missing release notes: $NOTES"; exit 1; fi
+          if ! grep -q "<Version>${CURRENT_TAG#v}</Version>" Directory.Build.props; then echo "::error::The tag is not the version in Directory.Build.props"; exit 1; fi
+          BODY=$(cat "$NOTES")
+          {
+            echo "VERSION=${CURRENT_TAG#v}"
+            echo "RELEASE_BODY<<RELEASE_EOF"
+            echo "## What's new"
+            echo ""
+            echo "$BODY"
+            echo ""
+            echo "## Install"
+            echo ""
+            echo "Drives for Seafile is not in the Microsoft Store yet, and this release has no download. The [development guide](https://github.com/${GITHUB_REPOSITORY}/blob/${CURRENT_TAG}/docs/development.md) says how to build and install it."
+            echo ""
+            echo "*AI disclosure: this release and the related code were written with the assistance of AI.*"
+            echo "RELEASE_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # Notes and the tag, no assets. See the comment at the top of this file for why nothing
+      # binary is published from here.
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          name: Drives for Seafile ${{ steps.notes.outputs.VERSION }}
+          body: ${{ steps.notes.outputs.RELEASE_BODY }}
+          generate_release_notes: false

@@ -1,5 +1,5 @@
 > **Scope:** Building, checking and trying Drives for Seafile.
-> **Governs:** `Directory.Build.props`, `package.json`, `windows-build.json`, `DrivesForSeafileMSIX/**`, `tests/**`, `live-tests/**`
+> **Governs:** `Directory.Build.props`, `package.json`, `windows-build.json`, `.github/**`, `release-notes/**`, `DrivesForSeafileMSIX/**`, `tests/**`, `live-tests/**`
 
 # Drives for Seafile development
 
@@ -15,7 +15,7 @@
 
 | Command | What it does | What it proves |
 | --- | --- | --- |
-| `npm test` | Runs the checks in `tests/` | The formats, names, syncing both ways and what is remembered are right, against made-up data. Part of it is a search: thousands of random changes on both sides, with files in use, crashes and lost connections, after which nothing may be lost and both sides must be the same |
+| `npm test` | Runs the checks in `tests/` | The formats, names, syncing both ways and what is remembered are right, against made-up data. Part of it is a search: thousands of random changes on both sides, with files in use, crashes, lost connections and someone who works on meanwhile, after which nothing may be lost and both sides must be the same |
 | `npm run test:live` | Starts a throwaway Seafile server and runs `live-tests/SeafileSync.Live.Tests` | The same code works with a real server |
 | `npm run test:live:windows` | Runs `live-tests/CloudDrives.Live.Tests` in a throwaway Windows VM session against that server | Drives and synced folders work in real Windows: listing, reading, changing, the recycle bin, open files, offline, restart, uninstall. Not what the app's windows look like |
 | `npm run verify:desktop` | Debug compile on Windows | The app compiles, XAML included |
@@ -66,6 +66,12 @@ Install the development package in a throwaway session of the test VM, as `live-
 - With the server stopped, the page and tray say so, and opened files still open. Starting it again, or Try again, brings it back.
 - With the sign-in ended on the server's web page, the app asks to sign in again, and the drives stay.
 - Exit, restart and an update keep the drives. Signing out takes them away.
+
+## Releasing
+
+The [release skill](../.agents/skills/release/SKILL.md) has the whole procedure. In short: approved notes in `release-notes/<version>.md`, one commit with the version and the notes, a tag `v<version>`, and CI creates a GitHub release with the notes and no download.
+
+`ci.yml` runs `npm run validate` for every push to `main` and every pull request, and compiles the app on Windows when something it is built from changed. `build-msix.yml` does the same for a tag and proves that the package can be built. Neither runs the live tests, which need the throwaway server and the test VM.
 
 ## Version and package
 
