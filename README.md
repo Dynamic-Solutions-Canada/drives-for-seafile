@@ -8,9 +8,10 @@
   Your Seafile libraries as drives in File Explorer, and your folders in sync.
 </p>
 
-Seafile has two Windows programs: one that shows libraries as a drive, and one that keeps folders on the PC in sync. Drives for Seafile is being made to replace both with one app and a tidier layout.
+> [!WARNING]
+> **This app is still being tested. Use it at your own risk.** It changes and deletes files on your server as well as on your PC, so a fault in it could lose or damage them. Until now it has been tested almost only with test servers. Keep a separate backup of anything important, and start with a library you can do without. It comes without any warranty, as the [license](LICENSE) says.
 
-**Early development.** Drives and synced folders work, and 0.1.0 is the first release. Until now it has been tested almost only with test servers, so keep a backup of anything important.
+Seafile has two Windows programs: one that shows libraries as a drive, and one that keeps folders on the PC in sync. Drives for Seafile is being made to replace both with one app and a tidier layout.
 
 ## Features
 
