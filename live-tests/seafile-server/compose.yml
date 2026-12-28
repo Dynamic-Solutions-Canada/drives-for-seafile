@@ -53,6 +53,11 @@ services:
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-m", "3", "http://127.0.0.1/api2/ping/"]
+      interval: 3s
+      timeout: 5s
+      retries: 100
 
   notifications:
     image: seafileltd/notification-server:13.0-latest
@@ -62,8 +67,9 @@ services:
       <<: *seafile
       SEAFILE_LOG_TO_STDOUT: "true"
     restart: on-failure
+    # The first start of the server makes the database account that this one signs in with. Any sooner, it fails and restarts.
     depends_on:
-      db: { condition: service_healthy }
+      seafile: { condition: service_healthy }
 
   # Programs only know the server's one address. As in a real deployment, this sends what is for the notification server on.
   proxy:
