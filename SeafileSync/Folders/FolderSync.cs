@@ -45,9 +45,11 @@ public sealed class FolderSync : IAsyncDisposable
     /// <param name="pair">What is synced with what.</param>
     /// <param name="author">Who changes are saved as. Null when the account may only read the library.</param>
     /// <param name="clock">Tells the time. The computer's own when null.</param>
-    public FolderSync(SyncClient client, StateDatabase state, BlockCache blocks, IDisk disk, FolderPair pair, Author? author, TimeProvider? clock = null)
+    /// <param name="transfers">Counts what is being sent and downloaded. Null when nobody wants to know.</param>
+    public FolderSync(SyncClient client, StateDatabase state, BlockCache blocks, IDisk disk, FolderPair pair, Author? author, TimeProvider? clock = null, Transfers? transfers = null)
     {
         clock ??= TimeProvider.System;
+        transfers ??= new Transfers(clock);
 
         if (state.GetMirrors(pair.StateKey).All(mirror => mirror.LibraryId != pair.LibraryId))
         {
@@ -56,12 +58,12 @@ public sealed class FolderSync : IAsyncDisposable
         }
 
         Synced = state.OpenTree(pair.StateKey, pair.LibraryId);
-        Downloads = new FileDownloads(new FileReader(client, blocks), disk, pair.Folder, clock);
+        Downloads = new FileDownloads(new FileReader(client, blocks), disk, pair.Folder, clock, transfers);
         _local = new OrdinaryFolder(disk, pair, state.OpenRecords(pair.StateKey, pair.LibraryId), Synced, Downloads, clock);
         Documents = new DocumentLocks(client, Synced, _local, clock, pair.CloudPath);
         Protection = new ItemProtection(Synced, _local);
         _local.OwnerFilesSeen += Documents.NoticeFolder;
-        Sync = new LibrarySync(client, state, pair.StateKey, _local, author, clock, paired: new PairedFolder(pair.CloudPath, Downloads));
+        Sync = new LibrarySync(client, state, pair.StateKey, _local, author, clock, paired: new PairedFolder(pair.CloudPath, Downloads), transfers: transfers);
     }
 
     public LibrarySync Sync { get; }

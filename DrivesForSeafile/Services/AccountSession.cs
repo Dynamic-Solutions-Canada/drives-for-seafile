@@ -6,6 +6,7 @@ using SeafileSync.Drives;
 using SeafileSync.Folders;
 using SeafileSync.Http;
 using SeafileSync.Local;
+using SeafileSync.Sync;
 using SeafileSync.Web;
 using WinUIAppKit;
 using WinUIAppKit.Localization;
@@ -57,6 +58,7 @@ public sealed class AccountSession : IAsyncDisposable
             AccountName = saved.ServerId,
             LabelOf = LabelOf,
             IsOn = IsOn,
+            SharedFolders = () => new SharedFolderNames(UiText.Get("shared.with-me"), UiText.Get("shared.everyone")),
             Folders = () => [.. saved.Folders.Select(PairOf)],
             PausedUntil = pausedUntil,
             Preferences = preferences,
@@ -74,6 +76,9 @@ public sealed class AccountSession : IAsyncDisposable
     public SavedAccount Saved { get; }
 
     public DrivesStatus Status => _drives.Status;
+
+    /// <inheritdoc cref="AccountDrives.Transfers"/>
+    public TransferCounts Transfers => _drives.Transfers;
 
     /// <summary>Every drive the account could have. Empty until the server first answers.</summary>
     public IReadOnlyList<Drive> Drives => _drives.Available;
@@ -111,8 +116,7 @@ public sealed class AccountSession : IAsyncDisposable
     public void Start() => _drives.Start();
 
     /// <summary>A drive's name in Explorer.</summary>
-    public string LabelOf(Drive drive) =>
-        DriveLabels.For(drive, UiText.Get("drive.shared-with-me"), UiText.Get("drive.shared-with-all"), Saved.DriveSuffix);
+    public string LabelOf(Drive drive) => DriveLabels.For(drive, Saved.DriveSuffix);
 
     public bool IsOn(Drive drive) => Saved.DriveChoices.GetValueOrDefault(drive.Key, drive.OnByDefault);
 

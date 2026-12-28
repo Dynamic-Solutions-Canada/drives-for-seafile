@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using SeafileSync.Sync;
 using WinUIAppKit.Tray;
 
 namespace DrivesForSeafile.Classes;
@@ -24,7 +25,8 @@ internal enum TrayState
 
 /// <summary>
 /// The tray icon's artwork: a drive with a light, outlined in the taskbar's text colour, faded while a server cannot be
-/// reached, with an amber dot when the person is needed, and with two bars while syncing is paused.
+/// reached, with an amber dot when the person is needed, with two bars while syncing is paused, and with arrows while files
+/// are sent or downloaded.
 /// </summary>
 internal static class TrayIconRenderer
 {
@@ -34,9 +36,10 @@ internal static class TrayIconRenderer
 
     /// <summary>Draws the icon as PNG bytes.</summary>
     /// <param name="state">What it should show.</param>
+    /// <param name="transfers">The files on their way. Only shown while nothing is wrong or paused.</param>
     /// <param name="darkTaskbar">From <see cref="TrayIcon.TaskbarIsDark"/>.</param>
     /// <param name="size">The icon's size in pixels, normally <see cref="TrayIcon.IconPixelSize"/>.</param>
-    public static byte[] Render(TrayState state, bool darkTaskbar, int size)
+    public static byte[] Render(TrayState state, TransferCounts transfers, bool darkTaskbar, int size)
     {
         bool faded = state is TrayState.Idle or TrayState.Offline;
         Color ink = Color.FromArgb(faded ? FadedOpacity : 255, TrayIconRasterizer.Ink(darkTaskbar));
@@ -52,6 +55,10 @@ internal static class TrayIconRenderer
             else if (state == TrayState.Paused)
             {
                 DrawPause(graphics, side, ink, TrayIconRasterizer.Surface(darkTaskbar));
+            }
+            else if (state == TrayState.Online && !transfers.IsNone)
+            {
+                DrawArrows(graphics, side, ink, TrayIconRasterizer.Surface(darkTaskbar), transfers);
             }
         });
     }
@@ -84,6 +91,53 @@ internal static class TrayIconRenderer
         graphics.FillEllipse(gap, side * 0.46f, side * -0.04f, side * 0.56f, side * 0.56f);
         graphics.FillRectangle(bar, side * 0.60f, side * 0.04f, side * 0.11f, side * 0.38f);
         graphics.FillRectangle(bar, side * 0.80f, side * 0.04f, side * 0.11f, side * 0.38f);
+    }
+
+    /// <summary>
+    /// An arrow up for files that are sent, down for files that are downloaded, or both next to each other, in the top corner
+    /// with room around them.
+    /// </summary>
+    private static void DrawArrows(Graphics graphics, float side, Color ink, Color ring, TransferCounts transfers)
+    {
+        using SolidBrush gap = new(ring);
+        using SolidBrush arrow = new(ink);
+
+        if (transfers.Uploads > 0 && transfers.Downloads > 0)
+        {
+            graphics.FillRectangle(gap, side * 0.26f, 0f, side * 0.74f, side * 0.54f);
+            graphics.FillPolygon(arrow, Arrow(side, center: 0.47f, width: 0.32f, isUp: true));
+            graphics.FillPolygon(arrow, Arrow(side, center: 0.84f, width: 0.32f, isUp: false));
+            return;
+        }
+
+        graphics.FillRectangle(gap, side * 0.46f, 0f, side * 0.54f, side * 0.54f);
+        graphics.FillPolygon(arrow, Arrow(side, center: 0.76f, width: 0.46f, isUp: transfers.Uploads > 0));
+    }
+
+    /// <summary>The outline of an arrow at the top of the icon.</summary>
+    /// <param name="side">The icon's size in pixels.</param>
+    /// <param name="center">Where its middle is from left to right, as a part of the size.</param>
+    /// <param name="width">How wide its head is, as a part of the size.</param>
+    /// <param name="isUp">Whether it points up.</param>
+    private static PointF[] Arrow(float side, float center, float width, bool isUp)
+    {
+        const float top = 0.02f;
+        const float bottom = 0.48f;
+        float tip = isUp ? top : bottom;
+        float end = isUp ? bottom : top;
+        float neck = (top + bottom) / 2;
+        float shaft = width * 0.19f;
+
+        return
+        [
+            new(side * center, side * tip),
+            new(side * (center + (width / 2)), side * neck),
+            new(side * (center + shaft), side * neck),
+            new(side * (center + shaft), side * end),
+            new(side * (center - shaft), side * end),
+            new(side * (center - shaft), side * neck),
+            new(side * (center - (width / 2)), side * neck),
+        ];
     }
 
     /// <summary>An amber dot in the top corner, ringed in the taskbar's colour so that it stands apart.</summary>

@@ -21,7 +21,8 @@ internal sealed record ArrivedFile(string Path, DiskItem Item, string Checksum);
 /// <param name="disk">The disk.</param>
 /// <param name="folder">The folder's full path.</param>
 /// <param name="clock">Tells the time.</param>
-public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, TimeProvider clock) : IArrivingContents, IAsyncDisposable
+/// <param name="transfers">Counts what is being downloaded.</param>
+public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, TimeProvider clock, Transfers transfers) : IArrivingContents, IAsyncDisposable
 {
     /// <summary>
     /// How much room downloads leave on the disk, in bytes. Windows itself gets into trouble when nothing at all is left.
@@ -272,13 +273,18 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
     private async Task DownloadAsync((string Path, FolderEntry File)[] files, CancellationTokenSource stop)
     {
         _isShortOfRoom = false;
+        using TransferQueue queue = transfers.Queue(TransferDirection.Download, files.Length);
 
         try
         {
             await Parallel.ForEachAsync(
                 files,
                 new ParallelOptions { MaxDegreeOfParallelism = SideBySide, CancellationToken = stop.Token },
-                async (wanted, token) => await TryDownloadAsync(wanted.Path, wanted.File, token).ConfigureAwait(false)).ConfigureAwait(false);
+                async (wanted, token) =>
+                {
+                    await TryDownloadAsync(wanted.Path, wanted.File, token).ConfigureAwait(false);
+                    queue.Done();
+                }).ConfigureAwait(false);
         }
         catch (Exception e) when (e is OperationCanceledException or SeafileException or NoRoomException)
         {
@@ -361,6 +367,7 @@ public sealed class FileDownloads(FileReader reader, IDisk disk, string folder, 
         Partial partial = PartialFor(path, file.Id);
         RequireRoom(partial.Path, file.Size - partial.Length);
 
+        using (transfers.Begin(TransferDirection.Download, partial))
         using (Stream contents = disk.OpenDownload(partial.Path))
         {
             if (contents.Position != partial.Length)

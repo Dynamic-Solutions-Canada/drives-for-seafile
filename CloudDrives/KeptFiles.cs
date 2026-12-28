@@ -35,11 +35,18 @@ internal sealed class KeptFiles : IDisposable
     /// <summary>Paths already queued, because Windows reports one change several times.</summary>
     private readonly ConcurrentDictionary<string, bool> _queued = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Queued files that are known to need downloading. They are only counted, for showing it.</summary>
+    private readonly ConcurrentDictionary<string, bool> _missing = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly TransferQueue _downloads;
+
     /// <param name="folder">The drive's folder.</param>
     /// <param name="list">Lists a folder that was never opened, given its full path, and waits until it is.</param>
-    public KeptFiles(string folder, Action<string> list)
+    /// <param name="transfers">Counts what is being downloaded.</param>
+    public KeptFiles(string folder, Action<string> list, Transfers transfers)
     {
         _folder = folder;
+        _downloads = transfers.Queue(TransferDirection.Download);
         _list = list;
         _watcher = new FileSystemWatcher(folder)
         {
@@ -93,6 +100,7 @@ internal sealed class KeptFiles : IDisposable
         _watcher.Dispose();
         _marked.Writer.TryComplete();
         _stop.Cancel();
+        _downloads.Dispose();
     }
 
     private async Task WorkAsync()
@@ -104,6 +112,11 @@ internal sealed class KeptFiles : IDisposable
                 // From here on a new change counts again, because this look may already be past it.
                 _queued.TryRemove(path, out _);
                 Handle(path);
+
+                if (_missing.TryRemove(path, out _))
+                {
+                    _downloads.Done();
+                }
             }
         }
         catch (OperationCanceledException)
@@ -182,10 +195,21 @@ internal sealed class KeptFiles : IDisposable
         {
             bool marked = (item.Attributes & (Placeholders.AlwaysKeep | Placeholders.OnlineOnly)) != 0;
 
-            if (item.IsFolder || marked)
+            if (!item.IsFolder && !marked)
             {
-                Download(Path.Combine(path, item.Name));
+                continue;
             }
+
+            string child = Path.Combine(path, item.Name);
+            bool isMissing = !item.IsFolder && item.Attributes.HasFlag(Placeholders.AlwaysKeep) && item.Attributes.HasFlag(Placeholders.NotFullyHere);
+
+            // Before it is queued, or it could be over already.
+            if (isMissing && !IsPaused && _missing.TryAdd(child, true))
+            {
+                _downloads.Add(1);
+            }
+
+            Download(child);
         }
     }
 }

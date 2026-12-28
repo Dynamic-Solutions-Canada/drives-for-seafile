@@ -217,11 +217,10 @@ internal sealed class LockScenarios(TestServer administrator, TestServer person,
         await administrator.UploadAsync(library, "Open/notes.txt", "notes"u8.ToArray());
         await administrator.ShareAsync(library, person, "rw");
         await administrator.SetReadOnlyFolderAsync(library, "Fixed", person, true);
-        await Host.SendAsync("on main,shared-with-me");
+        string folder = Path.Combine(await SharedByAsync(administrator), "Partly fixed");
 
         try
         {
-            string folder = Path.Combine(TestFolder.Drives, "Seafile - Shared with me", "Partly fixed");
             string @fixed = Path.Combine(folder, "Fixed");
             await RefreshUntilAsync(() => Directory.Exists(@fixed), "the shared library is there");
             Equal("more", File.ReadAllText(Path.Combine(@fixed, "deep", "more.txt")), "a file in the read-only folder");
@@ -242,7 +241,7 @@ internal sealed class LockScenarios(TestServer administrator, TestServer person,
         }
         finally
         {
-            await Host.SendAsync("on main");
+            await administrator.EndShareAsync(library, person);
         }
     }
 

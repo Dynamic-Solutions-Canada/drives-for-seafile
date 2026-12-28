@@ -11,22 +11,14 @@ public static class DriveLabels
 
     /// <summary>Names a drive.</summary>
     /// <param name="drive">The drive.</param>
-    /// <param name="sharedWithMe">The words "Shared with me" in the person's language.</param>
-    /// <param name="sharedWithAll">The words "Shared with all" in the person's language.</param>
     /// <param name="account">
     /// Tells the accounts apart when there is more than one, for example "work". Null for the first account, whose
     /// drives never mention it.
     /// </param>
-    public static string For(Drive drive, string sharedWithMe, string sharedWithAll, string? account = null)
+    public static string For(Drive drive, string? account = null)
     {
         string first = account is null ? Main : $"{Main} ({account})";
 
-        return drive.Kind switch
-        {
-            DriveKind.Main => first,
-            DriveKind.SharedWithMe => $"{first} - {sharedWithMe}",
-            DriveKind.SharedWithAll => $"{first} - {sharedWithAll}",
-            _ => $"{first} - {drive.GroupName}",
-        };
+        return drive.Kind == DriveKind.Main ? first : $"{first} - {drive.GroupName}";
     }
 }

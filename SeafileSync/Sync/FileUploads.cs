@@ -18,7 +18,7 @@ internal sealed record UploadedFiles(IReadOnlyDictionary<string, SentFile> Sent,
 /// Sends the contents of new and changed files. They appear in the library only once a save refers to them, so nothing
 /// here can leave the library half done.
 /// </summary>
-internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownContents known, TimeProvider clock)
+internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownContents known, TimeProvider clock, Transfers transfers)
 {
     // One round saves at most this much, so that a large copy shows up on the server bit by bit, and what was sent
     // is not sent again if it is interrupted.
@@ -77,6 +77,9 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
         bool hasMore = false;
         List<Task<Outcome>> running = [];
 
+        // Those whose contents came from the server are only asked about.
+        using TransferQueue queue = transfers.Queue(TransferDirection.Upload, files.Count(IsNew));
+
         try
         {
             foreach ((int index, LocalNode file) in files.Index())
@@ -90,7 +93,7 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
                 }
 
                 // Space was asked for as many files as one round usually has.
-                running.Add(TrySendAsync(file, rootId, hasSpace && index < MostFiles, cancellation));
+                running.Add(SendInLineAsync(file, rootId, hasSpace && index < MostFiles, queue, cancellation));
             }
 
             await NoteDownToAsync(running, 0, batch).ConfigureAwait(false);
@@ -127,7 +130,7 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
     /// </summary>
     private async Task<bool> HasSpaceAsync(IEnumerable<LocalNode> files, CancellationToken cancellation)
     {
-        long[] sizes = [.. files.Where(file => file.Item.ContentsId is null).Take(MostFiles).Select(file => file.Item.Size)];
+        long[] sizes = [.. files.Where(IsNew).Take(MostFiles).Select(file => file.Item.Size)];
 
         if (sizes.Length < 2)
         {
@@ -142,6 +145,24 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
         catch (SeafileException e) when (e.Error == SeafileError.QuotaExceeded)
         {
             return false;
+        }
+    }
+
+    /// <summary>Whether a file's contents are not known to have ever been on the server.</summary>
+    private static bool IsNew(LocalNode file) => file.Item.ContentsId is null;
+
+    private async Task<Outcome> SendInLineAsync(LocalNode node, string rootId, bool hasSpace, TransferQueue queue, CancellationToken cancellation)
+    {
+        try
+        {
+            return await TrySendAsync(node, rootId, hasSpace, cancellation).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (IsNew(node))
+            {
+                queue.Done();
+            }
         }
     }
 
@@ -217,7 +238,12 @@ internal sealed class FileUploads(SyncClient client, ILocalFolder local, KnownCo
         }
 
         long start = clock.GetTimestamp();
-        FileObject contents = await _sender.SendAsync(file.Contents, cancellation).ConfigureAwait(false);
+        FileObject contents;
+
+        using (transfers.Begin(TransferDirection.Upload, node))
+        {
+            contents = await _sender.SendAsync(file.Contents, cancellation).ConfigureAwait(false);
+        }
 
         if (!file.IsCopy && !local.IsStill(node.Path, file.Stamp))
         {

@@ -63,7 +63,7 @@ internal static class QuestionBar
     public static InfoBar AskAboutDeletions(AccountSession session, LibraryState library) => Ask(
         library.IsFolder
             ? UiText.Format("folder.emptied-title", ("name", library.Name))
-            : UiText.Format("deletions.title", ("count", LibrarySync.MostDeletions), ("name", library.Name)),
+            : UiText.Format("deletions.title", ("count", LibrarySync.MostDeletions), ("name", AccountText.Place(library.Name))),
         UiText.Get("deletions.text"),
         (UiText.Get("deletions.undo"), () => Try(session.UndoDeletionsAsync(library))),
         (UiText.Get("deletions.allow"), () => Do(() => session.AllowDeletions(library))));

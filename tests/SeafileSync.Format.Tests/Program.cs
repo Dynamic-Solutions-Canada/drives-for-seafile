@@ -5,6 +5,7 @@ return await Harness.RunAsync(
     .. FormatTests.All,
     .. AddressTests.All,
     .. DriveTests.All,
+    .. TransferTests.All,
     .. NameTests.All,
     .. ChangeTests.All,
     .. BlockCacheTests.All,

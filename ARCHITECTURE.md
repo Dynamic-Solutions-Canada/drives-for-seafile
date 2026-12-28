@@ -122,6 +122,8 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | Decision | Reason |
 | --- | --- |
 | Own libraries at the top of the main drive; departments and groups each a drive of their own, off until turned on | The official layout puts everything two levels down, under "My Libraries" and "Shared with groups" |
+| What others share is in the main drive, in "Shared with me", in a folder named after who shared it, or in "Everyone" | Nobody can choose where a shared library goes, as in other cloud drives. Several people can share one called "Documents", and a number after its name would not say whose it is |
+| The folders around shared libraries hold nothing else, and nobody can add to, rename or delete them (`HolderFolders`). The name of one can change at any time, and so its libraries are moved, never the folder | They follow the server. In the main drive, any folder that is no library becomes one, and these must not |
 | Drives are named "Seafile" and "Seafile - <department>", without the person's or the server's name | The names should be short. A second account gets a word of its own, "Seafile (work)", or the drives could not be told apart |
 | The app's own name is only in the Store, the list of apps and the settings window. Explorer's menu, the tray, messages and folders say "Seafile" | People think of what they use, not of the program that shows it |
 | A library is always a folder inside a drive, even when a department has only one | The department's drive does not change shape when it gets a second library |
@@ -161,6 +163,7 @@ A new kind of problem has to be sorted into one of these two before it is shown.
 | A pause | 1 hour, 8 hours, or until resumed. It outlasts a restart | The tray icon, its text and the Drives page show it |
 | Files listed under "Waiting changes" | 200, those that need the person first | The number of the others is given |
 | Links to share | One for each item, set by the server. No password and no end unless chosen | An expired link is replaced when a new one is made |
+| Files on their way | shown after 1 second, until 1 second after the last one | The arrows in the tray icon and the number of files in its text do not flicker for small files |
 | A new folder at the top of the main drive becomes a library | after 30 seconds under the same name, 2 minutes when it is empty | Nobody gets a library called "New folder" |
 | Sending the last changes before a drive is taken away | 60 seconds | What was not sent stays on this PC |
 | Looking for new libraries, departments and rights to a library, and noticing that the server ended a sign-in | every minute, and at once from the tray menu or when a window of the app opens | |

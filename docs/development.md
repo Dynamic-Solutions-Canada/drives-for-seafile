@@ -42,7 +42,7 @@ For `test:live:windows` the same choice is `CLOUD_DRIVES_TEST_ONLY`. It first ru
 
 ## The throwaway server
 
-`live-tests/seafile-server/server.sh up` starts Seafile Professional on this machine only, with passwords made up on first start. `server.sh down` deletes it with everything in it. A server without a licence allows three people, so tests remove those they add.
+`live-tests/seafile-server/server.sh up` starts Seafile Professional on this machine only, with passwords made up on first start. `server.sh down` deletes it with everything in it. It is left running for the next run, so end a day of testing with that. A server without a licence allows three people, so tests remove those they add.
 
 Its notification server is behind the same address, as in a real deployment: Caddy sends `/notification` there and everything else to Seafile (`live-tests/seafile-server/Caddyfile`).
 
@@ -58,6 +58,8 @@ Install the development package in a throwaway session of the test VM, as `live-
 - The menu of a file, under "Show more options" as well, offers "Lock for others", then "Unlock". For a file that someone else locked it says so and cannot be chosen. After Exit it offers neither, and the app does not start.
 - "Share link…" opens a window in front of Explorer. The link works in a private browser window, and no longer after "Stop sharing". "Older versions" and "View on website" open the browser signed in.
 - A folder of photos shows pictures, and the files stay online.
+- Opening a large online file, and copying one into a drive, puts an arrow down or up into the tray icon. The popup and the icon's text say how many files are on their way.
+- A double click on the tray icon opens the settings window, and leaves no popup behind.
 - Pausing from the tray menu changes the icon and its text. "Waiting changes" lists a file saved meanwhile, and is empty again after resuming.
 - With the connection marked as metered in Windows' settings, the tray and the Drives page say that syncing waits. The button there and the switch under Settings, Syncing, let it go on.
 - Adding a folder that has a `.stfolder` in it warns that Syncthing already syncs it. Both answers work.

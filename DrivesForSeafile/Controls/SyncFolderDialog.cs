@@ -122,11 +122,17 @@ internal sealed class SyncFolderDialog
         [
             .. Session.Drives.SelectMany(drive => drive.Libraries
                 .Where(library => library.IsSupported && library.CanWrite)
-                .Select(library => new LibraryChoice(library, drive.Kind == DriveKind.Main ? library.Name : $"{Session.LabelOf(drive)} \u203A {library.Name}"))),
+                .Select(library => new LibraryChoice(library, drive.Kind == DriveKind.Main ? AccountText.LibraryName(library) : $"{Session.LabelOf(drive)} \u203A {library.Name}"))),
         ];
 
+        // Two people with the same name can share libraries with the same name.
+        HashSet<string> repeated = [.. choices.GroupBy(choice => choice.Text).Where(alike => alike.Count() > 1).Select(alike => alike.Key)];
+        choices = [.. choices.Select(choice => choice.Library is { Kind: LibraryKind.SharedWithMe } library && repeated.Contains(choice.Text)
+            ? choice with { Text = AccountText.LibraryName(library, withAddress: true) }
+            : choice)];
+
         bool isKnown = Session.Drives.Count > 0;
-        LibraryChoice? same = choices.FirstOrDefault(choice => choice.Text.Equals(_name, StringComparison.OrdinalIgnoreCase));
+        LibraryChoice? same = choices.FirstOrDefault(choice => choice.Library is { Kind: LibraryKind.Mine } own && own.Name.Equals(_name, StringComparison.OrdinalIgnoreCase));
 
         // Nothing is made for as long as it is not known whether there is one already.
         if (same is null && isKnown)

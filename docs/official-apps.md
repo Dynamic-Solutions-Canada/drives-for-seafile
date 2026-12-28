@@ -46,7 +46,7 @@ Those that can lose a file are also in [data-safety.md](data-safety.md), with th
 | Files still being written gave [an error every two seconds](https://github.com/haiwen/seafile-client/issues/1268) | The app waits until they stay the same |
 | Changing [only a date](https://github.com/haiwen/seafile/issues/2775) left the file "syncing" for ever | The date is sent without the contents |
 | The extension [crashed or slowed Explorer](https://github.com/haiwen/seafile-client/issues/628) | The menu's commands run in the app, not in Explorer. Status icons are Windows' own, not from its short list of overlays |
-| Changing [Windows' language](https://github.com/haiwen/seafile-client/issues/1567) made a second set of folders | Libraries are found by their ID. Only the labels of "Shared with me" and "Shared with all" depend on the language, and **this has to be checked when other languages are added** |
+| Changing [Windows' language](https://github.com/haiwen/seafile-client/issues/1567) made a second set of folders | Libraries are found by their ID. Only the folders "Shared with me" and "Everyone" depend on the language. Their libraries are moved when it changes, and **this has to be checked when other languages are added** |
 
 ## Not settled yet
 

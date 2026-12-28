@@ -147,6 +147,7 @@ public sealed class LibrarySync : IDisposable
     /// something is gone, and answers null when it cannot tell now. None is when null.
     /// </param>
     /// <param name="paired">What is special about an ordinary folder. Null for a library in a drive.</param>
+    /// <param name="transfers">Counts what is being sent. Null when nobody wants to know.</param>
     public LibrarySync(
         SyncClient client,
         StateDatabase state,
@@ -155,14 +156,15 @@ public sealed class LibrarySync : IDisposable
         Author? author,
         TimeProvider? clock = null,
         Func<IReadOnlyCollection<long>?>? findElsewhere = null,
-        PairedFolder? paired = null)
+        PairedFolder? paired = null,
+        Transfers? transfers = null)
     {
         _findElsewhere = findElsewhere ?? (() => []);
         (_client, _local, _author, _clock) = (client, local, author, clock ?? TimeProvider.System);
         _synced = state.OpenTree(driveKey, client.LibraryId);
         _isUnfinished = _synced.RootId is SyncedTree.Incomplete;
         _tree = new LibraryTree(client, state);
-        _uploads = new FileUploads(client, local, new KnownContents(client, _tree, _synced), _clock);
+        _uploads = new FileUploads(client, local, new KnownContents(client, _tree, _synced), _clock, transfers ?? new Transfers(_clock));
         _deletions = new DeletionGuard(_clock, _synced, ItemMark.DeletionHeld, asksForMost: paired is not null);
         _paired = paired;
         _place = new CloudPlace(_tree, paired?.CloudPath ?? string.Empty);

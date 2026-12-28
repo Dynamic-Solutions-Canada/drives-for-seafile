@@ -17,7 +17,25 @@ internal abstract class DriveUse(HostControl host)
 
     protected static readonly string Main = Path.Combine(TestFolder.Drives, "Seafile");
 
+    /// <summary>Where the main drive has what others shared.</summary>
+    protected static readonly string Shared = Path.Combine(Main, "Shared with me");
+
     protected HostControl Host => host;
+
+    /// <summary>The folder in the main drive with what one person shared. It is there only while there is something in it.</summary>
+    protected static async Task<string> SharedByAsync(TestServer owner) => Path.Combine(Shared, await owner.GetNameAsync());
+
+    /// <summary>Makes a department with a library, so that there is another drive than the main one. It is not turned on.</summary>
+    /// <param name="administrator">Who makes it.</param>
+    /// <param name="member">Who has the drive.</param>
+    /// <param name="library">The library's name.</param>
+    protected static async Task<TestDepartment> AddDepartmentAsync(TestServer administrator, TestServer member, string library)
+    {
+        // Departments outlast a run, and the server allows each name once.
+        string name = $"{library} {Guid.NewGuid().ToString("N")[..6]}";
+        (int id, string libraryId) = await administrator.CreateDepartmentAsync(name, library, member);
+        return new TestDepartment(id, "Seafile - " + name, library, libraryId);
+    }
 
     /// <summary>Waits until a library is in the main drive, and returns its folder.</summary>
     protected async Task<string> LibraryAsync(string name)
@@ -232,4 +250,21 @@ internal abstract class DriveUse(HostControl host)
         command.WaitForExit();
         Harness.Equal(0, command.ExitCode, "making a link");
     }
+}
+
+/// <summary>A department with one library, and its drive.</summary>
+/// <param name="Id">The department's number on the server.</param>
+/// <param name="Label">The name of its drive.</param>
+/// <param name="LibraryName">The library's name.</param>
+/// <param name="Library">The library's ID.</param>
+internal sealed record TestDepartment(int Id, string Label, string LibraryName, string Library)
+{
+    /// <summary>What the drive is turned on by.</summary>
+    public string Key => $"group-{Id}";
+
+    /// <summary>The drive's folder.</summary>
+    public string Drive => Path.Combine(TestFolder.Drives, Label);
+
+    /// <summary>The library's folder in it.</summary>
+    public string Folder => Path.Combine(Drive, LibraryName);
 }

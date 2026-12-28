@@ -14,7 +14,7 @@ These use the header `Authorization: Token <token>`, except the first two.
 | `GET api2/server-info/` | Checking that an address leads to a Seafile server, before a password is sent to it |
 | `POST api2/auth-token/` | Signing in. Sends the name, password and this computer's ID and name, so the sign-in is listed on the server and can be ended there |
 | `GET api2/account/info/` | The person's name |
-| `GET api2/repos/` | Every library the account can open: its own, its groups', and those shared with it or with everyone |
+| `GET api2/repos/` | Every library the account can open: its own, its groups', and those shared with it or with everyone. For one that a person shared, `owner_name` and `owner_contact_email` say who. For one that a department shared, `group_name` does |
 | `GET api/v2.1/departments/` | Which of the groups are departments. Servers without this request have none |
 | `GET api2/repo-tokens/?repos=<id>` | A token for one library's sync requests |
 | `POST api2/repos/` with `name` | Making a new library. The answer has its ID as `repo_id` |

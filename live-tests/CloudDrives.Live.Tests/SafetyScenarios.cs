@@ -24,6 +24,7 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
     [
         ("files that could not be sent stay when their drive is turned off", KeepsUnsentFiles),
         ("files that could not be sent stay when their library is no longer shared", KeepsUnsentFilesOfWithdrawnLibrary),
+        ("files that could not be sent stay when their whole drive is lost", KeepsUnsentFilesOfLeftDepartment),
         ("a library that only the website may open is left alone", LeavesWebsiteOnlyLibraries),
         ("a new library that the server refuses to make keeps its files", KeepsRefusedLibrary),
         ("a file moved to another library stays on the server until it is there", KeepsUntilMoved),
@@ -54,24 +55,23 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
 
     private async Task RefusesFolderInTheWay()
     {
-        string library = await administrator.CreateLibraryAsync("In the way");
-        await administrator.UploadAsync(library, "file.txt", "server"u8.ToArray());
-        await administrator.ShareAsync(library, person, "rw");
-        string drive = Path.Combine(TestFolder.Drives, "Seafile - Shared with me");
+        TestDepartment department = await AddDepartmentAsync(administrator, person, "In the way");
+        (string library, string drive) = (department.Library, department.Drive);
+        await person.UploadAsync(library, "file.txt", "server"u8.ToArray());
         Directory.CreateDirectory(Path.Combine(drive, "In the way"));
         File.WriteAllText(Path.Combine(drive, "In the way", "file.txt"), "from before");
 
-        await Host.SendAsync("on main,shared-with-me");
-        await RefreshUntilAsync(async () => await Host.SendAsync("obstacle shared-with-me") == drive, "the app says which folder is in the way");
+        await Host.SendAsync($"on main,{department.Key}");
+        await RefreshUntilAsync(async () => await Host.SendAsync($"obstacle {department.Key}") == drive, "the app says which folder is in the way");
         await Task.Delay(WouldHaveArrived);
         Same(["Seafile"], RegisteredLabels(), "the drives");
         Same(["In the way/", "In the way/file.txt = from before"], ReadAll(drive), "the old folder");
-        Same(["file.txt = server"], await administrator.ReadAllAsync(library), "the server");
+        Same(["file.txt = server"], await person.ReadAllAsync(library), "the server");
 
         // Moved away, the drive appears.
         Directory.Move(drive, drive + " before");
         await RefreshUntilAsync(() => File.Exists(Path.Combine(drive, "In the way", "file.txt")), "the drive is shown");
-        Equal(string.Empty, await Host.SendAsync("obstacle shared-with-me"), "what is in the way now");
+        Equal(string.Empty, await Host.SendAsync($"obstacle {department.Key}"), "what is in the way now");
         Equal("server", File.ReadAllText(Path.Combine(drive, "In the way", "file.txt")), "the file in the drive");
         await Host.SendAsync("on main");
         await RefreshUntilAsync(() => !Directory.Exists(drive), "the drive is gone");
@@ -312,15 +312,13 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
 
     private async Task KeepsUnsentFiles()
     {
-        string library = await administrator.CreateLibraryAsync("Unsent");
-        await administrator.UploadAsync(library, "old.txt", "old"u8.ToArray());
-        await administrator.UploadAsync(library, "edited.txt", "before"u8.ToArray());
-        await administrator.UploadAsync(library, "folder/online.txt", "online"u8.ToArray());
-        await administrator.ShareAsync(library, person, "rw");
-        await Host.SendAsync("on main,shared-with-me");
-        string drive = Path.Combine(TestFolder.Drives, "Seafile - Shared with me");
-        string folder = Path.Combine(drive, "Unsent");
-        await Wait.UntilAsync(() => Directory.Exists(folder), "the shared library is there");
+        TestDepartment department = await AddDepartmentAsync(administrator, person, "Unsent");
+        (string library, string drive, string folder) = (department.Library, department.Drive, department.Folder);
+        await person.UploadAsync(library, "old.txt", "old"u8.ToArray());
+        await person.UploadAsync(library, "edited.txt", "before"u8.ToArray());
+        await person.UploadAsync(library, "folder/online.txt", "online"u8.ToArray());
+        await Host.SendAsync($"on main,{department.Key}");
+        await Wait.UntilAsync(() => Directory.Exists(folder), "the library is there");
         Equal("old", File.ReadAllText(Path.Combine(folder, "old.txt")), "contents before");
         Equal("before", File.ReadAllText(Path.Combine(folder, "edited.txt")), "contents before");
         Names(Path.Combine(folder, "folder"));
@@ -335,23 +333,23 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
             await Wait.UntilAsync(() => RegisteredLabels().Length == 1, "the drive is turned off", 70);
             await Wait.UntilAsync(() => Names(folder).Length == 2, "the rest is gone");
             Same(["edited.txt = edited", "folder/", "folder/new.txt = new"], ReadAll(folder), "what is left here");
-            await Wait.UntilAsync(async () => await Host.SendAsync("left shared-with-me") == drive, "the app says where they are");
+            await Wait.UntilAsync(async () => await Host.SendAsync($"left {department.Key}") == drive, "the app says where they are");
         }
         finally
         {
             await Host.AnswerAsUsualAsync();
         }
 
-        Same(["edited.txt = before", "folder/", "folder/online.txt = online", "old.txt = old"], await administrator.ReadAllAsync(library), "the server");
+        Same(["edited.txt = before", "folder/", "folder/online.txt = online", "old.txt = old"], await person.ReadAllAsync(library), "the server");
 
         // Turned on again, the drive has the same folder and sends them. What was edited here meanwhile counts as a second
         // version, because it is not known any more which one it was made from.
-        await Host.SendAsync("on main,shared-with-me");
-        await RefreshUntilAsync(async () => (await administrator.ReadAllAsync(library)).Count == 6, "what was left is on the server");
-        IReadOnlyList<string> all = await administrator.ReadAllAsync(library);
+        await Host.SendAsync($"on main,{department.Key}");
+        await RefreshUntilAsync(async () => (await person.ReadAllAsync(library)).Count == 6, "what was left is on the server");
+        IReadOnlyList<string> all = await person.ReadAllAsync(library);
         Check(all.Contains("edited.txt = before") && all.Contains("folder/new.txt = new") && all.Any(item => item.Contains("SFConflict", StringComparison.Ordinal) && item.EndsWith(" = edited", StringComparison.Ordinal)), $"both versions and the new file: {string.Join(", ", all)}");
         Check(!Directory.Exists(drive + " (2)"), "the drive has its old folder");
-        Equal(string.Empty, await Host.SendAsync("left shared-with-me"), "what the app says is left");
+        Equal(string.Empty, await Host.SendAsync($"left {department.Key}"), "what the app says is left");
         await Host.SendAsync("on main");
         await RefreshUntilAsync(() => !Directory.Exists(drive), "nothing is left once everything was sent");
     }
@@ -434,36 +432,67 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         await person.CreateLibraryAsync("Not withdrawn");
         await LibraryAsync("Not withdrawn");
 
-        // The drive goes with its last library, so nothing else may be shared with this person yet.
+        // The folder goes with its last library, so nothing else may be shared with this person yet.
         foreach (string shared in await person.ListSharedLibrariesAsync())
         {
             await administrator.EndShareAsync(shared, person);
         }
 
-        string drive = Path.Combine(TestFolder.Drives, "Seafile - Shared with me");
-        await Host.SendAsync("on main,shared-with-me");
-        await RefreshUntilAsync(() => !Directory.Exists(drive), "nothing is shared");
-        await KeepsUnsentFilesAsync(drive, "Withdrawn last", isLast: true);
-
-        // That one is shared again now, so the drive stays this time.
-        await KeepsUnsentFilesAsync(drive, "Withdrawn", isLast: false);
-        await Host.SendAsync("on main");
-        await RefreshUntilAsync(() => !Directory.Exists(drive), "the drive is gone");
+        await RefreshUntilAsync(() => !Directory.Exists(Shared), "nothing is shared");
+        const string name = "Withdrawn";
+        string sharer = await SharedByAsync(administrator);
+        string library = await administrator.CreateLibraryAsync(name);
+        await administrator.ShareAsync(library, person, "rw");
+        await KeepsUnsentFilesAsync(
+            administrator,
+            library,
+            Path.Combine(sharer, name),
+            withdraw: async () =>
+            {
+                await administrator.EndShareAsync(library, person);
+                await RefreshUntilAsync(async () => (await Host.SendAsync("library " + name)).Contains("trouble=LeftBehind", StringComparison.Ordinal), "the app says that something is left");
+                await SeparatesFromNamesakeAsync(sharer, name);
+                Same(["deep/", "deep/online.txt = online", "edited.txt = before", "same.txt = same"], await administrator.ReadAllAsync(library), "the server");
+            },
+            giveBack: () => administrator.ShareAsync(library, person, "rw"));
+        await administrator.EndShareAsync(library, person);
+        await RefreshUntilAsync(() => !Directory.Exists(Shared), "nothing is left once everything was sent");
     }
 
-    /// <summary>Has a library withdrawn while something in it could not be sent, and then shared again.</summary>
-    /// <param name="drive">The drive's folder.</param>
-    /// <param name="name">What to call the library.</param>
-    /// <param name="isLast">Whether it is the only one in its drive, which then goes as well.</param>
-    private async Task KeepsUnsentFilesAsync(string drive, string name, bool isLast)
+    /// <summary>The same with a whole drive, which goes when the person leaves the department it is for.</summary>
+    private async Task KeepsUnsentFilesOfLeftDepartment()
     {
-        string library = await administrator.CreateLibraryAsync(name);
-        await administrator.UploadAsync(library, "same.txt", "same"u8.ToArray());
-        await administrator.UploadAsync(library, "edited.txt", "before"u8.ToArray());
-        await administrator.UploadAsync(library, "deep/online.txt", "online"u8.ToArray());
-        await administrator.ShareAsync(library, person, "rw");
-        string folder = Path.Combine(drive, name);
-        await RefreshUntilAsync(() => Directory.Exists(folder), "the shared library is there");
+        await person.CreateLibraryAsync("Not left");
+        await LibraryAsync("Not left");
+        TestDepartment department = await AddDepartmentAsync(administrator, person, "Left");
+        await Host.SendAsync($"on main,{department.Key}");
+        await KeepsUnsentFilesAsync(
+            person,
+            department.Library,
+            department.Folder,
+            withdraw: async () =>
+            {
+                await administrator.LeaveDepartmentAsync(department.Id, person);
+                await RefreshUntilAsync(async () => await Host.SendAsync("left-over") == department.Drive, "the app says where something is left");
+                Same(["Seafile"], RegisteredLabels(), "the drives");
+            },
+            giveBack: () => administrator.JoinDepartmentAsync(department.Id, person));
+        await Host.SendAsync("on main");
+        await RefreshUntilAsync(() => !Directory.Exists(department.Drive), "the drive is gone");
+    }
+
+    /// <summary>Has a library withdrawn while something in it could not be sent, and then given back.</summary>
+    /// <param name="owner">Who puts files into it on the server.</param>
+    /// <param name="library">The library, which is empty.</param>
+    /// <param name="folder">Where it is here.</param>
+    /// <param name="withdraw">Takes it from the person, and waits until the app shows that.</param>
+    /// <param name="giveBack">Lets the person have it again.</param>
+    private async Task KeepsUnsentFilesAsync(TestServer owner, string library, string folder, Func<Task> withdraw, Func<Task> giveBack)
+    {
+        await owner.UploadAsync(library, "same.txt", "same"u8.ToArray());
+        await owner.UploadAsync(library, "edited.txt", "before"u8.ToArray());
+        await owner.UploadAsync(library, "deep/online.txt", "online"u8.ToArray());
+        await RefreshUntilAsync(() => Directory.Exists(Path.Combine(folder, "deep")), "the library is there");
         Equal("same", File.ReadAllText(Path.Combine(folder, "same.txt")), "contents before");
         Equal("before", File.ReadAllText(Path.Combine(folder, "edited.txt")), "contents before");
         Names(Path.Combine(folder, "deep"));
@@ -474,35 +503,19 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
             File.WriteAllText(Path.Combine(folder, "edited.txt"), "edited");
             File.WriteAllText(Path.Combine(folder, "deep", "new.txt"), "new");
             await Task.Delay(TimeSpan.FromSeconds(3));
-            await administrator.EndShareAsync(library, person);
-
-            if (isLast)
-            {
-                await RefreshUntilAsync(async () => await Host.SendAsync("left-over") == drive, "the app says where something is left");
-                Same(["Seafile"], RegisteredLabels(), "the drives");
-            }
-            else
-            {
-                await RefreshUntilAsync(async () => (await Host.SendAsync("library " + name)).Contains("trouble=LeftBehind", StringComparison.Ordinal), "the app says that something is left");
-            }
-
+            await withdraw();
             Same(["deep/", "deep/new.txt = new", "edited.txt = edited"], ReadAll(folder), "what is left here");
-
-            if (!isLast)
-            {
-                await SeparatesFromNamesakeAsync(drive, name);
-            }
         }
         finally
         {
             await Host.AnswerAsUsualAsync();
         }
 
-        Same(["deep/", "deep/online.txt = online", "edited.txt = before", "same.txt = same"], await administrator.ReadAllAsync(library), "the server");
-
-        // Shared again, the drive has the same folder and sends them.
-        await administrator.ShareAsync(library, person, "rw");
-        await RefreshUntilAsync(async () => (await administrator.ReadAllAsync(library)).Count == 6, "what was left is on the server");
+        // Given back, it has the same folder and sends them.
+        await giveBack();
+        await RefreshUntilAsync(async () => (await TryReadAllAsync(owner, library)).Count == 6, "what was left is on the server");
+        IReadOnlyList<string> all = await owner.ReadAllAsync(library);
+        Check(all.Contains("edited.txt = before") && all.Contains("deep/new.txt = new"), $"what was there and the new file: {string.Join(", ", all)}");
         Equal(string.Empty, await Host.SendAsync("left-over"), "what is left now");
     }
 
@@ -606,8 +619,7 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
         await administrator.ShareAsync(library, person, "rw");
         string other = await administrator.CreateLibraryAsync("Beside it");
         await administrator.ShareAsync(other, person, "rw");
-        await Host.SendAsync("on main,shared-with-me");
-        string drive = Path.Combine(TestFolder.Drives, "Seafile - Shared with me");
+        string drive = await SharedByAsync(administrator);
         await RefreshUntilAsync(() => Directory.Exists(Path.Combine(drive, "Beside it")), "the other library is there");
         Check(!Directory.Exists(Path.Combine(drive, "Partly hidden")), "the hidden one is not");
 
@@ -626,8 +638,6 @@ internal sealed class SafetyScenarios(TestServer administrator, TestServer perso
 
         await administrator.SetHiddenFolderAsync(library, "Hidden", person, false);
         await RefreshUntilAsync(async () => await administrator.ReadAsync(library, "mine.txt") == "mine", "the change arrives once it may");
-        await Host.SendAsync("on main");
-        await RefreshUntilAsync(() => !Directory.Exists(drive), "the drive is gone");
     }
 
     private async Task KeepsUntilMoved()

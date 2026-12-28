@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
     private readonly HostWindow _host;
     private readonly TrayIcon _tray;
     private readonly DrivesFlyout _flyout;
+    private readonly SecondClick _secondClick;
     private readonly global::Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
     public MainWindow()
@@ -49,8 +50,11 @@ public sealed partial class MainWindow : Window
         _flyout = new DrivesFlyout(Accounts);
 
         _tray = new TrayIcon(_host.Hwnd, TrayGuid, "DrivesForSeafile_TrayCallback");
-        _tray.Clicked += anchor => _flyout.Toggle(anchor.X, anchor.Y);
-        _tray.DoubleClicked += anchor => _flyout.ShowAt(anchor.X, anchor.Y);
+        _tray.Clicked += OnTrayClicked;
+        _tray.DoubleClicked += _ => OnTrayDoubleClicked();
+        _secondClick = new SecondClick(DispatcherQueue);
+        _secondClick.Pressed += _flyout.Dismiss;
+        _secondClick.Completed += OnTrayDoubleClicked;
         _tray.ContextMenuRequested += ShowMenu;
         _tray.RenderNeeded += UpdateTrayIcon;
         _tray.DisplayChanged += _flyout.OnDisplayChanged;
@@ -129,13 +133,27 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnTrayClicked(TrayAnchor anchor)
+    {
+        _flyout.Toggle(anchor.X, anchor.Y);
+        _secondClick.Watch();
+    }
+
+    /// <summary>The first of the two clicks opened the popup, because nobody knew then that another would follow.</summary>
+    private void OnTrayDoubleClicked()
+    {
+        _secondClick.Stop();
+        _flyout.Dismiss();
+        SettingsWindow.ShowInstance();
+    }
+
     private void UpdateTrayIcon()
     {
         _tray.Update(RenderTrayIcon(), $"{AboutContent.ShownName} – {AccountText.Summary(Accounts)}");
     }
 
     private static byte[] RenderTrayIcon() =>
-        TrayIconRenderer.Render(Accounts.State, TrayIcon.TaskbarIsDark(), TrayIcon.IconPixelSize);
+        TrayIconRenderer.Render(Accounts.State, Accounts.Transfers, TrayIcon.TaskbarIsDark(), TrayIcon.IconPixelSize);
 
     private void ShowMenu(int x, int y)
     {

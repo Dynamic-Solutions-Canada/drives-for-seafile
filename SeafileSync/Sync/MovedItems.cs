@@ -9,11 +9,11 @@ namespace SeafileSync.Sync;
 /// <param name="Key">The key it had there.</param>
 public sealed record MovedItem(string Path, string LibraryId, long Key);
 
-/// <summary>Looks at the folders directly in a drive, for <see cref="MovedItems"/>.</summary>
+/// <summary>Looks at the libraries' folders in a drive, and at those that are no library yet, for <see cref="MovedItems"/>.</summary>
 public interface IMovedPlaces
 {
     /// <summary>Looks through a whole folder for what is from another library than its own.</summary>
-    /// <param name="place">The folder's name.</param>
+    /// <param name="place">Where the folder is in the drive. For most that is a name alone.</param>
     /// <returns>Null when it cannot be looked through now. Empty when there is no such folder.</returns>
     IReadOnlyList<MovedItem>? Look(string place);
 
@@ -40,18 +40,18 @@ public sealed class MovedItems(IMovedPlaces places, TimeProvider? clock = null)
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    /// <summary>The folders directly in the drive that may have something from another library in them.</summary>
+    /// <summary>The libraries' folders, and those that are no library yet, that may have something from another library in them.</summary>
     private readonly ConcurrentDictionary<string, Place> _places = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Notes that a folder directly in the drive may have, or is about to get, something from another library.</summary>
-    /// <param name="place">The folder's name.</param>
+    /// <summary>Notes that a library's folder, or one that is no library yet, may have, or is about to get, something from another library.</summary>
+    /// <param name="place">Where the folder is in the drive. For most that is a name alone.</param>
     public void Expect(string place) => _places[place] = new Place(_clock.GetTimestamp(), null, null);
 
     /// <summary>
     /// Notes that something in a folder is about to get another name or place in it. If it is still to be sent, it could be
     /// missed by a look that is going on: gone from one part, and not yet in the other.
     /// </summary>
-    /// <param name="place">The folder's name. Nothing happens when nothing is expected there.</param>
+    /// <param name="place">Where the folder is in the drive. Nothing happens when nothing is expected there.</param>
     public void Stir(string place)
     {
         while (_places.TryGetValue(place, out Place? known)

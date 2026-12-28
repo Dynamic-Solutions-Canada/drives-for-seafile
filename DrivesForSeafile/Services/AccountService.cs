@@ -304,6 +304,9 @@ public sealed class AccountService
         }
     }
 
+    /// <summary>The files that are being sent and downloaded, in all accounts together.</summary>
+    internal TransferCounts Transfers => _sessions.Aggregate(default(TransferCounts), (sum, session) => sum + session.Transfers);
+
     /// <summary>How all accounts together are doing.</summary>
     internal TrayState State
     {

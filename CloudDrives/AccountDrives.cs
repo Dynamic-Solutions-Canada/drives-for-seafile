@@ -69,6 +69,9 @@ public sealed record AccountDrivesOptions
     /// <summary>Whether the drive with this key is turned on. Asked again every time the drives are arranged.</summary>
     public required Func<Drive, bool> IsOn { get; init; }
 
+    /// <summary>What the folders around shared libraries are called. Asked again every time the drives are arranged.</summary>
+    public required Func<SharedFolderNames> SharedFolders { get; init; }
+
     /// <summary>
     /// The folders of this computer that are synced with folders on the server. Asked again every time the drives are
     /// arranged, and from another thread than the app's.
@@ -142,6 +145,7 @@ public sealed class AccountDrives : IAsyncDisposable
     private readonly AccountDrivesOptions _options;
     private readonly LibraryConnections _connections;
     private readonly LibraryServices _services;
+    private readonly Transfers _transfers = new();
     private readonly SemaphoreSlim _slots = new(ParallelRounds, ParallelRounds);
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
@@ -215,7 +219,8 @@ public sealed class AccountDrives : IAsyncDisposable
         _messages.Changed += Wake;
         _messages.ConnectionChanged += OnMessagesChanged;
         Author author = new(options.AccountName, options.Device.Id, options.Device.Name, options.Device.AppVersion);
-        _services = new LibraryServices(state, new BlockCache(), _connections.For, options.Device, author, _slots);
+        _services = new LibraryServices(state, new BlockCache(), _connections.For, options.Device, author, _slots, _transfers);
+        _transfers.Changed += () => Changed?.Invoke();
         _gone = new GoneLibraries(IsRefusedAsync, options.BelieveGoneAfter);
         _folders = new SyncedFolderSet(_services);
         _folders.Changed += OnPlaceChanged;
@@ -224,7 +229,8 @@ public sealed class AccountDrives : IAsyncDisposable
     }
 
     /// <summary>
-    /// Raised, on any thread, when <see cref="Status"/>, <see cref="Libraries"/> or <see cref="Available"/> changes.
+    /// Raised, on any thread, when <see cref="Status"/>, <see cref="Libraries"/>, <see cref="Available"/> or
+    /// <see cref="Transfers"/> changes.
     /// </summary>
     public event Action? Changed;
 
@@ -235,6 +241,12 @@ public sealed class AccountDrives : IAsyncDisposable
         DrivesStatus.UpToDate when Libraries.Any(library => library.IsSyncing) => DrivesStatus.Syncing,
         _ => _serverStatus,
     };
+
+    /// <summary>
+    /// The files that are being sent and downloaded, once that takes longer than a moment. Files that a program opens are
+    /// among them, which <see cref="Status"/> says nothing about.
+    /// </summary>
+    public TransferCounts Transfers => _transfers.Shown;
 
     /// <summary>Whether the server cannot be used because its certificate is not valid, or this computer's clock is wrong.</summary>
     public bool IsNotSecure => _isNotSecure && _serverStatus == DrivesStatus.Offline;
@@ -453,8 +465,8 @@ public sealed class AccountDrives : IAsyncDisposable
             : null;
 
     /// <summary>
-    /// The folders of drives that the account does not have any more, for example because nothing is shared with the person
-    /// now, and in which files are left that never reached the server. Empty until the server first answers.
+    /// The folders of drives that the account does not have any more, for example because the person left a department,
+    /// and in which files are left that never reached the server. Empty until the server first answers.
     /// </summary>
     public IReadOnlyList<string> FindLeftOverFolders()
     {
@@ -511,6 +523,7 @@ public sealed class AccountDrives : IAsyncDisposable
         _stop.Dispose();
         _wake.Dispose();
         _slots.Dispose();
+        _transfers.Dispose();
     }
 
     private async Task RunAsync()
@@ -777,7 +790,7 @@ public sealed class AccountDrives : IAsyncDisposable
             try
             {
                 MountedDrive mounted = await MountAsync(drive.Key, _options.LabelOf(drive)).ConfigureAwait(false);
-                await mounted.Libraries.SetAsync(drive.Libraries, uncertain).ConfigureAwait(false);
+                await mounted.Libraries.SetAsync(drive.Libraries, uncertain, _options.SharedFolders()).ConfigureAwait(false);
             }
             catch (DriveObstacleException e)
             {

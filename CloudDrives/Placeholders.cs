@@ -41,6 +41,20 @@ internal static unsafe class Placeholders
         return batch.Refused((int)processed, result);
     }
 
+    /// <summary>Makes a single folder that is no item of a library, such as a library's own.</summary>
+    /// <param name="folder">The full path of the folder it goes into.</param>
+    /// <param name="name">Its name.</param>
+    /// <param name="identity">What it stands for.</param>
+    public static void CreateFolder(string folder, string name, PlaceholderIdentity identity)
+    {
+        FolderEntry entry = new(name, ObjectId.Empty, true, 0, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), string.Empty);
+
+        foreach ((_, HRESULT reason) in Create(folder, identity.LibraryId, [new SyncedItem(identity.Key, SyncedTree.Top, entry)]))
+        {
+            reason.ThrowOnFailure();
+        }
+    }
+
     /// <summary>Whether something was refused because its name is taken.</summary>
     public static bool IsAlreadyThere(HRESULT reason) => (reason.Value & 0xFFFF) == (int)WIN32_ERROR.ERROR_ALREADY_EXISTS;
 

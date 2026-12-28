@@ -20,6 +20,9 @@ public sealed partial class DrivesFlyout : Window
     private readonly AccountService _accounts;
     private readonly FlyoutController _controller;
 
+    /// <summary>What the list of drives was last built from, and in which language. Null before the first time.</summary>
+    private (string Locale, (AccountSession Session, string Key, string Label, bool IsShown)[] Drives)? _built;
+
     public DrivesFlyout(AccountService accounts)
     {
         InitializeComponent();
@@ -38,7 +41,7 @@ public sealed partial class DrivesFlyout : Window
     /// <summary>Opens the popup, or closes it when it is open.</summary>
     public void Toggle(int anchorX, int anchorY) => _controller.Toggle(anchorX, anchorY);
 
-    public void ShowAt(int anchorX, int anchorY) => _controller.Show(anchorX, anchorY);
+    public void Dismiss() => _controller.Dismiss();
 
     /// <summary>The screens changed, so where the popup was may no longer exist.</summary>
     public void OnDisplayChanged()
@@ -59,6 +62,18 @@ public sealed partial class DrivesFlyout : Window
 
     private void Refresh()
     {
+        StatusText.Text = AccountText.Summary(_accounts);
+
+        // While files are on their way the status changes all the time, and a button must not go away under the pointer.
+        (AccountSession, string, string, bool)[] wanted = [.. _accounts.Sessions.SelectMany(session =>
+            session.Drives.Where(session.IsOn).Select(drive => (session, drive.Key, session.LabelOf(drive), session.IsShown(drive))))];
+
+        if (wanted.Length > 0 && _built is { } built && built.Locale == UiText.Locale && built.Drives.SequenceEqual(wanted))
+        {
+            return;
+        }
+
+        _built = (UiText.Locale, wanted);
         DrivesPanel.Children.Clear();
 
         foreach (AccountSession session in _accounts.Sessions)
@@ -78,8 +93,6 @@ public sealed partial class DrivesFlyout : Window
                 Margin = new Thickness(10, 4, 10, 8),
             });
         }
-
-        StatusText.Text = AccountText.Summary(_accounts);
     }
 
     private Button DriveButton(AccountSession session, Drive drive)

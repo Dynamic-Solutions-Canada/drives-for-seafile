@@ -54,7 +54,7 @@ public sealed partial class AccountSection : StackPanel
         ShowQuestions();
 
         string wanted = string.Join('\n', Session.Drives.Select(drive =>
-            $"{Session.LabelOf(drive)}|{AccountText.Contents(drive)}|{Session.IsOn(drive)}|{Session.IsShown(drive)}|{string.Join('|', Notices(drive))}")
+            $"{Session.LabelOf(drive)}|{AccountText.Remark(drive)}|{Session.IsOn(drive)}|{Session.IsShown(drive)}|{string.Join('|', Notices(drive))}")
             .Concat(Session.FindLeftOverFolders()));
 
         if (wanted != _built || _rows.Children.Count == 0)
@@ -155,7 +155,7 @@ public sealed partial class AccountSection : StackPanel
         };
     }
 
-    /// <summary>A drive: its name in Explorer, what is in it, a button that opens it, and its switch.</summary>
+    /// <summary>A drive: its name in Explorer, what to know about it, a button that opens it, and its switch.</summary>
     private Grid Row(Drive drive)
     {
         string label = Session.LabelOf(drive);
@@ -168,7 +168,11 @@ public sealed partial class AccountSection : StackPanel
 
         StackPanel texts = new() { VerticalAlignment = VerticalAlignment.Center };
         texts.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
-        texts.Children.Add(PageText.Caption(AccountText.Contents(drive)));
+
+        if (AccountText.Remark(drive) is { } remark)
+        {
+            texts.Children.Add(PageText.Caption(remark));
+        }
 
         foreach (string notice in Notices(drive))
         {

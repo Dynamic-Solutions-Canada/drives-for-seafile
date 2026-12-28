@@ -2,14 +2,15 @@ using System.Collections.Concurrent;
 using NLog;
 using SeafileSync.Http;
 using SeafileSync.Local;
-using SeafileSync.Objects;
 using SeafileSync.Sync;
 using SeafileSync.Web;
-using Windows.Win32.Foundation;
 
 namespace CloudDrives;
 
-/// <summary>The libraries that one drive shows, each in a folder of its own directly in the drive.</summary>
+/// <summary>
+/// The libraries that one drive shows, each in a folder of its own. Most are directly in the drive, and shared ones in
+/// <see cref="HolderFolders"/>.
+/// </summary>
 /// <param name="options">The drive.</param>
 /// <param name="folder">The drive's folder.</param>
 /// <param name="services">What all libraries share.</param>
@@ -25,7 +26,7 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
-    /// <summary>The libraries by folder name. Replaced as a whole, so that readers need no lock.</summary>
+    /// <summary>The libraries by place. Replaced as a whole, so that readers need no lock.</summary>
     private volatile IReadOnlyDictionary<string, LibraryFolder> _libraries = new Dictionary<string, LibraryFolder>();
 
     /// <summary>
@@ -54,8 +55,28 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
     /// <summary>What is left here of libraries that were taken away. See <see cref="LibraryTrouble.LeftBehind"/>.</summary>
     public IReadOnlyList<LibraryState> Leftovers { get; private set; } = [];
 
-    /// <summary>The library whose folder has this name, or null.</summary>
-    public LibraryFolder? At(string folderName) => _libraries.GetValueOrDefault(folderName);
+    /// <summary>Finds which library something is in, and where in it.</summary>
+    /// <param name="path">Where it is in the drive, with backslashes.</param>
+    /// <returns>The library, and the path in it, which is empty for its own folder. Null for anything in no library.</returns>
+    public (LibraryFolder Library, string Below)? Locate(string path)
+    {
+        IReadOnlyDictionary<string, LibraryFolder> libraries = _libraries;
+
+        // No library is in another one, so the first that fits is the only one.
+        for (int end = path.IndexOf(LibraryPlaces.Separator, StringComparison.Ordinal); end >= 0; end = path.IndexOf(LibraryPlaces.Separator, end + 1))
+        {
+            if (libraries.TryGetValue(path[..end], out LibraryFolder? around))
+            {
+                return (around, path[(end + 1)..]);
+            }
+        }
+
+        return libraries.TryGetValue(path, out LibraryFolder? library) ? (library, string.Empty) : null;
+    }
+
+    /// <summary>Whether a place in the drive is a folder that libraries are in, and no library itself.</summary>
+    public bool IsHolder(string path) =>
+        path.Length > 0 && _libraries.Keys.Any(place => place.StartsWith(path + LibraryPlaces.Separator, StringComparison.OrdinalIgnoreCase));
 
     public LibraryFolder? Find(string libraryId) => _libraries.Values.FirstOrDefault(library => library.LibraryId == libraryId);
 
@@ -66,6 +87,8 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
 
         foreach (MirrorState shown in services.State.GetMirrors(options.Key))
         {
+            Mend(shown.FolderName);
+
             // A library whose folder Windows does not let anyone look at now is opened once it does. The others are not held up.
             if (IsRefused(shown.FolderName, out string? libraryId))
             {
@@ -90,6 +113,24 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         }
 
         ClearUnopened();
+    }
+
+    /// <summary>Puts right what an interrupted change may have left undone in the folder around a library.</summary>
+    private void Mend(string place)
+    {
+        try
+        {
+            string around = LibraryPlaces.FolderOf(place);
+
+            if (around.Length > 0 && Directory.Exists(Path.Combine(folder, around)))
+            {
+                HolderFolders.Ensure(folder, around);
+            }
+        }
+        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        {
+            Logger.Info("The folder around a library could not be looked after: {0}", e.Message);
+        }
     }
 
     /// <summary>
@@ -118,7 +159,8 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
     /// </summary>
     /// <param name="wanted">The libraries to show.</param>
     /// <param name="uncertain">Libraries that are not wanted but must stay, because it is not sure that they are gone.</param>
-    public async Task SetAsync(IReadOnlyCollection<Library> wanted, IReadOnlySet<string> uncertain)
+    /// <param name="names">What the folders around shared libraries are called.</param>
+    public async Task SetAsync(IReadOnlyCollection<Library> wanted, IReadOnlySet<string> uncertain, SharedFolderNames names)
     {
         Library[] supported = [.. wanted.Where(library => library.IsSupported)];
         HashSet<string> supportedIds = [.. supported.Select(library => library.Id)];
@@ -129,7 +171,7 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         {
             if (uncertain.Contains(unlisted.LibraryId))
             {
-                next[unlisted.Name] = unlisted;
+                next[unlisted.Place] = unlisted;
             }
             else
             {
@@ -138,31 +180,34 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         }
 
         // Only now, because what was just taken away can have left files behind, whose folder is not for another library.
-        Dictionary<string, string> names = FindFolders();
+        Dictionary<string, string> places = FindFolders();
 
         foreach (LibraryFolder library in current.Values.Where(library => supportedIds.Contains(library.LibraryId)).Concat(next.Values))
         {
-            names[library.LibraryId] = library.Name;
+            places[library.LibraryId] = library.Place;
         }
 
-        IReadOnlyDictionary<string, string> assigned = FolderNames.Assign(supported, names);
+        IReadOnlyDictionary<string, string> assigned = LibraryPlaces.Assign(supported, places, FindLoose(), names);
 
         // Those that are shown come first. One that was renamed leaves its old name to a new one, but not before its folder did.
-        foreach (Library library in supported.OrderBy(library => !current.ContainsKey(library.Id)))
+        foreach (Library library in supported.Where(library => current.ContainsKey(library.Id)))
         {
-            string name = assigned[library.Id];
+            LibraryFolder shown = current[library.Id];
+            string place = assigned[library.Id];
+            bool isAsWanted = shown.Place == place && shown.CanWrite == library.CanWrite;
+            LibraryFolder now = isAsWanted || _reopening.GetValueOrDefault(library.Id) is { IsOver: false }
+                ? shown
+                : await ReopenAsync(shown, place, library.CanWrite).ConfigureAwait(false);
+            next[now.Place] = now;
+        }
 
-            if (current.GetValueOrDefault(library.Id) is { } shown)
+        HolderFolders.ClearEmpty(folder);
+
+        foreach (Library library in supported.Where(library => !current.ContainsKey(library.Id)))
+        {
+            if (!next.ContainsKey(assigned[library.Id]) && TryAdd(library, assigned[library.Id]) is { } added)
             {
-                bool isAsWanted = shown.Name == name && shown.CanWrite == library.CanWrite;
-                LibraryFolder now = isAsWanted || _reopening.GetValueOrDefault(library.Id) is { IsOver: false }
-                    ? shown
-                    : await ReopenAsync(shown, name, library.CanWrite).ConfigureAwait(false);
-                next[now.Name] = now;
-            }
-            else if (!next.ContainsKey(name) && TryAdd(library, name) is { } added)
-            {
-                next[added.Name] = added;
+                next[added.Place] = added;
             }
         }
 
@@ -174,12 +219,24 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
     /// Folders that belong to a library which is neither shown nor wanted. They are never taken away from here: if the
     /// server's list was short by mistake, their library simply comes back.
     /// </summary>
-    private LibraryState[] FindLeftovers(HashSet<string> wanted) =>
-    [
-        .. FindFolders()
-            .Where(found => !wanted.Contains(found.Key) && !_libraries.ContainsKey(found.Value))
-            .Select(found => new LibraryState(options.Key, found.Key, found.Value) { Trouble = LibraryTrouble.LeftBehind }),
-    ];
+    private LibraryState[] FindLeftovers(HashSet<string> wanted)
+    {
+        List<LibraryState> left = [];
+
+        foreach ((string place, _, string? libraryId) in Look())
+        {
+            // In the drive itself, a folder of no library is one that is to become a new one. Elsewhere it is what was left when
+            // the drive was taken away, and nobody shares it any more.
+            bool isLeft = libraryId is null ? LibraryPlaces.FolderOf(place).Length > 0 : !wanted.Contains(libraryId);
+
+            if (isLeft && !_libraries.ContainsKey(place))
+            {
+                left.Add(new LibraryState(options.Key, libraryId ?? string.Empty, place.Replace(LibraryPlaces.Separator, '/')) { Trouble = LibraryTrouble.LeftBehind });
+            }
+        }
+
+        return [.. left];
+    }
 
     /// <summary>
     /// Folders that someone made directly in the drive, and that have had their name for long enough to become a
@@ -248,19 +305,34 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         .Where(item => item.Kind == LocalKind.Folder
             && (item.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0
             && !_libraries.ContainsKey(item.Name)
-            && (!item.IsPlaceholder || (!IsRefused(item.Name, out string? libraryId) && libraryId is null)))
+            && IsLoose(item))
         .Select(item => item.Name);
 
+    /// <summary>Whether it is certain that a folder directly in the drive belongs to no library and holds none.</summary>
+    private bool IsLoose(ListedItem item)
+    {
+        try
+        {
+            string path = Path.Combine(folder, item.Name);
+            return (!item.IsPlaceholder || LibraryOf(path) is null) && !HolderFolders.IsHolder(path, item);
+        }
+        catch (Exception e) when (PlaceholderFolder.IsExpected(e))
+        {
+            Logger.Warn("A folder could not be looked at: {0}", e.Message);
+            return false;
+        }
+    }
+
     /// <summary>Whether Windows refuses to say which library a folder belongs to.</summary>
-    /// <param name="name">The folder's name.</param>
+    /// <param name="place">Where the folder is in the drive.</param>
     /// <param name="libraryId">Otherwise the library, or null for a folder of none.</param>
-    private bool IsRefused(string name, out string? libraryId)
+    private bool IsRefused(string place, out string? libraryId)
     {
         libraryId = null;
 
         try
         {
-            libraryId = LibraryOf(Path.Combine(folder, name));
+            libraryId = LibraryOf(Path.Combine(folder, place));
             return false;
         }
         catch (Exception e) when (PlaceholderFolder.IsExpected(e))
@@ -277,16 +349,35 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         return item?.Identity is { Key: SyncedTree.Top } identity ? identity.LibraryId : null;
     }
 
-    /// <summary>The folders that belong to a library, by the library's ID, whether or not it is shown now.</summary>
+    /// <summary>
+    /// Looks at every folder that a library could be in, and says which one it belongs to. Leaves out those that Windows lets
+    /// nobody look at.
+    /// </summary>
+    private IEnumerable<(string Place, ListedItem Item, string? LibraryId)> Look()
+    {
+        foreach ((string place, ListedItem item) in HolderFolders.LibraryFoldersIn(folder))
+        {
+            if (!item.IsPlaceholder)
+            {
+                yield return (place, item, null);
+            }
+            else if (!IsRefused(place, out string? libraryId))
+            {
+                yield return (place, item, libraryId);
+            }
+        }
+    }
+
+    /// <summary>The places of the folders that belong to a library, by the library's ID, whether or not it is shown now.</summary>
     private Dictionary<string, string> FindFolders()
     {
         Dictionary<string, string> found = [];
 
-        foreach (ListedItem item in ListedItem.In(folder).Where(item => item is { Kind: LocalKind.Folder, IsPlaceholder: true }))
+        foreach ((string place, _, string? libraryId) in Look())
         {
-            if (!IsRefused(item.Name, out string? libraryId) && libraryId is not null)
+            if (libraryId is not null)
             {
-                found[libraryId] = item.Name;
+                found[libraryId] = place;
             }
         }
 
@@ -301,14 +392,26 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         return library;
     }
 
-    private LibraryFolder? TryAdd(Library library, string name)
+    private LibraryFolder? TryAdd(Library library, string place)
     {
         try
         {
-            string path = Path.Combine(folder, name);
+            string path = Path.Combine(folder, place);
+
+            if (!HolderFolders.Ensure(folder, LibraryPlaces.FolderOf(place)))
+            {
+                return null;
+            }
 
             if (Directory.Exists(path))
             {
+                if (HolderFolders.IsHolder(path))
+                {
+                    // It is about to be called something else, once nothing in it is in use.
+                    Logger.Info("A folder for shared libraries still has a library's name");
+                    return null;
+                }
+
                 if (LibraryOf(path) is { } owner && owner != library.Id)
                 {
                     // Taking it would send the files of one library to another. That one is about to leave, or a program
@@ -317,17 +420,20 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
                     return null;
                 }
 
-                Adopt(name, library.Id);
+                Adopt(place, library.Id);
             }
             else
             {
-                Create(library.Id, name);
+                Placeholders.CreateFolder(
+                    Path.Combine(folder, LibraryPlaces.FolderOf(place)),
+                    LibraryPlaces.NameOf(place),
+                    PlaceholderIdentity.ForFolder(library.Id, SyncedTree.Top));
             }
 
             Protect(path, library.CanWrite);
 
             // What is in the folder already, from before or from someone who made it, has to be compared.
-            MirrorState shown = new(library.Id, name, PlaceholderFolder.IsListedFolder(path) ? SyncedTree.Incomplete : null);
+            MirrorState shown = new(library.Id, place, PlaceholderFolder.IsListedFolder(path) ? SyncedTree.Incomplete : null);
 
             // Whatever is remembered of it was about a folder that is gone. Everything missing would look deleted.
             services.State.RemoveMirror(options.Key, library.Id);
@@ -338,16 +444,6 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
         {
             Logger.Warn(e, "A library's folder could not be made yet");
             return null;
-        }
-    }
-
-    private void Create(string libraryId, string name)
-    {
-        FolderEntry entry = new(name, ObjectId.Empty, true, 0, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), string.Empty);
-
-        foreach ((_, HRESULT reason) in Placeholders.Create(folder, libraryId, [new SyncedItem(SyncedTree.Top, SyncedTree.Top, entry)]))
-        {
-            reason.ThrowOnFailure();
         }
     }
 
@@ -364,26 +460,26 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
     }
 
     /// <summary>
-    /// Opens a library anew, under another name or with other rights. It keeps its old name while a program has
+    /// Opens a library anew, in another place or with other rights. It keeps its old place while a program has
     /// something in it open.
     /// </summary>
-    private async Task<LibraryFolder> ReopenAsync(LibraryFolder shown, string name, bool canWrite)
+    private async Task<LibraryFolder> ReopenAsync(LibraryFolder shown, string wanted, bool canWrite)
     {
         await shown.StopAsync().ConfigureAwait(false);
         shown.Dispose();
-        string folderName = shown.Name;
+        string place = shown.Place;
 
         try
         {
-            if (name != folderName)
+            if (wanted != place)
             {
-                Rename(shown, name);
-                folderName = name;
+                Move(shown, wanted);
+                place = wanted;
             }
 
             if (shown.CanWrite != canWrite)
             {
-                Protect(Path.Combine(folder, folderName), canWrite);
+                Protect(Path.Combine(folder, place), canWrite);
             }
 
             _reopening.TryRemove(shown.LibraryId, out _);
@@ -394,26 +490,42 @@ internal sealed class LibrarySet(DriveOptions options, string folder, LibrarySer
             Logger.Warn(e, "A library's folder could not be renamed or protected yet");
         }
 
-        return Open(new MirrorState(shown.LibraryId, folderName, null), canWrite);
+        return Open(new MirrorState(shown.LibraryId, place, null), canWrite);
     }
 
-    private void Rename(LibraryFolder library, string name)
+    /// <summary>Gives a library's folder another name, or puts it into another folder of the drive.</summary>
+    private void Move(LibraryFolder library, string place)
     {
-        // The rule that keeps loose items out of the drive also stops this app moving a folder within it.
-        FolderProtection.Clear(folder);
+        string from = LibraryPlaces.FolderOf(library.Place);
+        string to = LibraryPlaces.FolderOf(place);
+
+        if (!HolderFolders.Ensure(folder, to))
+        {
+            throw new IOException("Something else is in the place of the folder that a library goes into.");
+        }
+
+        // The rule that keeps loose items out also stops this app moving a folder.
+        FolderProtection.Clear(Path.Combine(folder, from));
+        FolderProtection.Clear(Path.Combine(folder, to));
 
         try
         {
-            Directory.Move(library.Path, Path.Combine(folder, name));
+            Directory.Move(library.Path, Path.Combine(folder, place));
         }
         finally
         {
-            FolderProtection.RefuseNewItems(folder, foldersToo: !options.TakesNewLibraries);
+            KeepLooseItemsOut(from);
+            KeepLooseItemsOut(to);
         }
 
-        services.State.RenameMirror(options.Key, library.LibraryId, name);
-        Adopt(name, library.LibraryId);
+        services.State.RenameMirror(options.Key, library.LibraryId, place);
+        Adopt(place, library.LibraryId);
     }
+
+    /// <summary>Has nobody put anything next to libraries.</summary>
+    /// <param name="around">The place of the folder that the libraries are in. Empty for the drive.</param>
+    private void KeepLooseItemsOut(string around) =>
+        FolderProtection.RefuseNewItems(Path.Combine(folder, around), foldersToo: around.Length > 0 || !options.TakesNewLibraries);
 
     private async Task RemoveAsync(LibraryFolder library)
     {

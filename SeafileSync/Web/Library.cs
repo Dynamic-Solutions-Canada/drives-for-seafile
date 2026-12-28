@@ -33,8 +33,20 @@ public sealed record Library
 
     public string? GroupName { get; init; }
 
-    /// <summary>The owner's sign-in name, for telling apart shared libraries with the same name.</summary>
+    /// <summary>The owner's sign-in name, for telling apart people with the same name.</summary>
     public string Owner { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The name of the person, or of the department, that shared it. Only for <see cref="LibraryKind.SharedWithMe"/>, and empty
+    /// when the server does not say.
+    /// </summary>
+    public string OwnerName { get; init; } = string.Empty;
+
+    /// <summary>The address that people know the owner by. Empty for a department, and when the server does not say.</summary>
+    public string OwnerEmail { get; init; } = string.Empty;
+
+    /// <summary>Who shared it, as well as the server says.</summary>
+    public string SharerName => OwnerName.Length > 0 ? OwnerName : Owner;
 
     public bool CanWrite { get; init; }
 

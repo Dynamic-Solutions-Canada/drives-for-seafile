@@ -78,7 +78,8 @@ internal static class DriveHost
                 Icon = DriveIcon,
                 Device = device,
                 AccountName = (await account.GetAccountAsync()).Id,
-                LabelOf = drive => DriveLabels.For(drive, "Shared with me", "Shared with all"),
+                LabelOf = drive => DriveLabels.For(drive),
+                SharedFolders = () => new SharedFolderNames("Shared with me", "Everyone"),
                 IsOn = drive => _on.Contains(drive.Key),
                 Folders = () => _pairs,
                 BelieveGoneAfter = TimeSpan.FromSeconds(3),
@@ -184,7 +185,11 @@ internal static class DriveHost
                     await drives.KeepRemovedAsync(KeyOf(command[1]));
                     break;
                 case "library":
-                    answer = Describe(drives.Libraries.FirstOrDefault(library => library.Name == command[1]));
+                    // By the name of its folder, whatever folders that is in.
+                    answer = Describe(drives.Libraries.FirstOrDefault(library => library.Name.Split('/')[^1] == command[1]));
+                    break;
+                case "transfers":
+                    answer = $"{drives.Transfers.Uploads} up, {drives.Transfers.Downloads} down";
                     break;
                 case "left":
                     answer = drives.FindLeftFolder(command[1]) ?? string.Empty;

@@ -127,7 +127,7 @@ public sealed partial class WaitingPage : Page, ILivePage
     /// <summary>A file: where it is, and below that what was done to it and why it waits.</summary>
     private static StackPanel Row(UnsentFile file, string text)
     {
-        TextBlock place = new() { Text = file.Place.Replace("/", " \u203A ", StringComparison.Ordinal), TextWrapping = TextWrapping.Wrap };
+        TextBlock place = new() { Text = AccountText.Place(file.Place), TextWrapping = TextWrapping.Wrap };
         ToolTipService.SetToolTip(place, file.FullPath);
         return new StackPanel { Children = { place, PageText.Caption(text) } };
     }

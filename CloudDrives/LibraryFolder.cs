@@ -16,13 +16,15 @@ namespace CloudDrives;
 /// <param name="Device">This computer.</param>
 /// <param name="Author">Who changes are saved as.</param>
 /// <param name="Slots">Limits how many libraries are synced side by side.</param>
+/// <param name="Transfers">Counts the files that are being sent and downloaded.</param>
 internal sealed record LibraryServices(
     StateDatabase State,
     BlockCache Blocks,
     Func<string, SyncClient> Connect,
     Device Device,
     Author Author,
-    SemaphoreSlim Slots);
+    SemaphoreSlim Slots,
+    Transfers Transfers);
 
 /// <summary>One library as a drive shows it: its folder, and how its files are read.</summary>
 internal sealed class LibraryFolder : SyncedPlace
@@ -30,10 +32,10 @@ internal sealed class LibraryFolder : SyncedPlace
     private readonly LibrarySync _sync;
     private readonly SyncedTree _synced;
 
-    private LibraryFolder(string driveKey, string folderName, PlaceholderFolder local, SyncedTree synced, SyncParts parts, bool canWrite, LibraryServices services)
+    private LibraryFolder(string driveKey, string place, PlaceholderFolder local, SyncedTree synced, SyncParts parts, bool canWrite, LibraryServices services)
         : base(services, parts, canWrite)
     {
-        (DriveKey, Name, Local, _synced, _sync) = (driveKey, folderName, local, synced, parts.Sync);
+        (DriveKey, Place, Local, _synced, _sync) = (driveKey, place, local, synced, parts.Sync);
         Path = local.FullPath(string.Empty);
         Reader = new FileReader(parts.Client, services.Blocks);
     }
@@ -41,8 +43,11 @@ internal sealed class LibraryFolder : SyncedPlace
     public override string DriveKey { get; }
 
     /// <inheritdoc/>
-    /// <remarks>It is the name of its folder, which is directly in the drive.</remarks>
-    public override string Name { get; }
+    /// <remarks>It is where its folder is in the drive, with forward slashes. For most that is a name alone.</remarks>
+    public override string Name => Place.Replace(LibraryPlaces.Separator, '/');
+
+    /// <summary>Where its folder is in the drive. See <see cref="LibraryPlaces"/>.</summary>
+    public string Place { get; }
 
     public override string Path { get; }
 
@@ -64,7 +69,7 @@ internal sealed class LibraryFolder : SyncedPlace
         PlaceholderFolder local = new(System.IO.Path.Combine(driveFolder, shown.FolderName), shown.LibraryId, download);
         SyncedTree synced = services.State.OpenTree(driveKey, shown.LibraryId);
         DocumentLocks documents = new(client, synced, local);
-        LibrarySync sync = new(client, services.State, driveKey, local, canWrite ? services.Author : null, null, () => moved.FindFrom(shown.LibraryId));
+        LibrarySync sync = new(client, services.State, driveKey, local, canWrite ? services.Author : null, null, () => moved.FindFrom(shown.LibraryId), transfers: services.Transfers);
         local.OwnerFilesSeen += documents.NoticeFolder;
         local.Moving += () => moved.Stir(shown.FolderName);
 
@@ -88,7 +93,7 @@ internal sealed class LibraryFolder : SyncedPlace
     /// <inheritdoc/>
     public override DriveItem? Describe(string relative)
     {
-        string name = relative.Length == 0 ? Name : relative[(relative.LastIndexOf('/') + 1)..];
+        string name = relative.Length == 0 ? LibraryPlaces.NameOf(Place) : relative[(relative.LastIndexOf('/') + 1)..];
 
         if (relative.Length == 0)
         {

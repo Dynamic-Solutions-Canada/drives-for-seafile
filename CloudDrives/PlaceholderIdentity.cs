@@ -26,6 +26,12 @@ internal sealed record PlaceholderIdentity(string LibraryId, long Key, string? F
     /// <summary>Longer than any identity made here, and well under the 4 KB Windows allows.</summary>
     private const int LongestLength = 256;
 
+    /// <summary>What <see cref="HolderFolders"/> stand for. No library has this ID, so nothing takes one for a library's folder.</summary>
+    public static PlaceholderIdentity Holder { get; } = ForFolder(Guid.Empty.ToString("D"), 1);
+
+    /// <summary>Whether it is one of the <see cref="HolderFolders"/>.</summary>
+    public bool IsHolder => LibraryId == Holder.LibraryId;
+
     public static PlaceholderIdentity For(string libraryId, SyncedItem item) => item.IsFolder
         ? ForFolder(libraryId, item.Key)
         : new(libraryId, item.Key, item.Entry.Id, item.Entry.Size, FileDates.Shown(item.Entry.Modified));

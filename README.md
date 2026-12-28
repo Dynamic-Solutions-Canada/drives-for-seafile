@@ -17,6 +17,7 @@ Seafile has two Windows programs: one that shows libraries as a drive, and one t
 
 - **Your own libraries come first:** they are at the top of a drive called Seafile, not in a folder called My Libraries.
 - **A drive for each department or group:** turn on the ones you want, such as "Seafile - Family". The rest stay out of the way.
+- **What others share is sorted by who shared it:** "Shared with me" in your drive has a folder for each person, so two people's "Documents" are easy to tell apart.
 - **Files download when you open them:** a large library appears at once and takes no space. Mark a file or folder "Always keep on this device" to have it offline.
 - **Changes go both ways:** save, rename, move or delete in Explorer, and the server follows within seconds. What others change shows up here just as fast if the server has Seafile's notification server, and within half a minute otherwise. A file changed in two places is kept twice, and deleting very many files at once waits for your answer.
 - **Sync the folders you already have:** Documents, Desktop, Pictures, or any other folder on the PC, each with a library or a folder of your choice. They stay where they are, and several PCs can share them.
@@ -27,7 +28,7 @@ Seafile has two Windows programs: one that shows libraries as a drive, and one t
 - **A new folder is a new library:** make one at the top of the Seafile drive.
 - **You decide where it is and what stays:** keep the drives on another disk, and choose what happens to downloaded files before you uninstall. Files that never reached the server always stay.
 - **Several accounts:** each with its own drives.
-- **Tells you what is wrong:** the tray icon shows when a server can't be reached or wants you to sign in again.
+- **Tells you what is wrong:** the tray icon shows when files are uploading or downloading, and when a server can't be reached or wants you to sign in again.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the plan.
 

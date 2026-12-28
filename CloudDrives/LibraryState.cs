@@ -60,7 +60,7 @@ public enum LibraryTrouble
 /// </summary>
 /// <param name="DriveKey">The drive, or <see cref="SeafileSync.Folders.FolderPair.StateKey"/> of a synced folder.</param>
 /// <param name="LibraryId">The library. Empty for a new folder that could not be made into one yet.</param>
-/// <param name="Name">Its folder in the drive, or the synced folder.</param>
+/// <param name="Name">Where its folder is in the drive, with forward slashes, or the name of the synced folder.</param>
 public sealed record LibraryState(string DriveKey, string LibraryId, string Name)
 {
     /// <summary>True while files are being sent or changes made, once that takes longer than a moment.</summary>

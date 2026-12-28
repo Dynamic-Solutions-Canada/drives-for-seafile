@@ -70,7 +70,7 @@ internal sealed class SyncedFolder : SyncedPlace, IAsyncDisposable
     {
         SyncClient client = services.Connect(pair.LibraryId);
         WindowsDisk disk = new();
-        FolderSync folder = new(client, services.State, services.Blocks, disk, pair, canWrite ? services.Author : null);
+        FolderSync folder = new(client, services.State, services.Blocks, disk, pair, canWrite ? services.Author : null, transfers: services.Transfers);
         return new SyncedFolder(pair, folder, client, disk, canWrite, services);
     }
 

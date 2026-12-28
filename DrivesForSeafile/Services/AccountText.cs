@@ -25,12 +25,24 @@ internal static class AccountText
         TrayState.Offline => UiText.Get("status.offline"),
         TrayState.Paused when accounts.IsKeptFromConnection => UiText.Get("status.metered"),
         TrayState.Paused => Paused(),
+        TrayState.Online when !accounts.Transfers.IsNone => Transferring(accounts.Transfers),
         TrayState.Online when accounts.Sessions.Any(session => session.Status == DrivesStatus.Syncing) => UiText.Get("status.syncing"),
         TrayState.Online when accounts.Sessions.Any(session => session.HasWaitingChanges) => UiText.Get("status.waiting"),
         TrayState.Online => UiText.Get("status.up-to-date"),
         _ when accounts.Sessions.Count == 0 => UiText.Get("status.no-account"),
         _ => UiText.Get("status.connecting"),
     };
+
+    /// <summary>Says how many files are being sent, downloaded, or both.</summary>
+    private static string Transferring(TransferCounts files)
+    {
+        string uploads = files.Uploads > 0 ? UiText.Plural("status.uploading", files.Uploads) : string.Empty;
+        string downloads = files.Downloads > 0 ? UiText.Plural("status.downloading", files.Downloads) : string.Empty;
+
+        return uploads.Length > 0 && downloads.Length > 0
+            ? UiText.Format("status.uploading-and-downloading", ("uploads", uploads), ("downloads", downloads))
+            : uploads + downloads;
+    }
 
     /// <summary>Says that syncing is paused, and until when if it ends by itself.</summary>
     public static string Paused() => AccountService.PausedUntil is { } until && until != DateTimeOffset.MaxValue
@@ -78,13 +90,38 @@ internal static class AccountText
         return UiText.Format("account.title", ("name", name), ("server", host));
     }
 
-    /// <summary>What a drive holds, as a caption: its libraries by name, and any that cannot be shown.</summary>
-    public static string Contents(Drive drive)
+    /// <summary>
+    /// A library by its name, and by who shared it if somebody did: several people can share one that is called "Documents".
+    /// </summary>
+    /// <param name="library">The library.</param>
+    /// <param name="withAddress">Whether to name the person's address too, to tell people with the same name apart.</param>
+    public static string LibraryName(Library library, bool withAddress = false)
     {
-        string[] shown = [.. drive.Libraries.Where(library => library.IsSupported).Select(library => library.Name)];
-        string[] websiteOnly = [.. drive.Libraries.Where(library => library.IsWebsiteOnly).Select(library => library.Name)];
-        string[] unsupported = [.. drive.Libraries.Where(library => !library.IsSupported && !library.IsWebsiteOnly).Select(library => library.Name)];
-        List<string> parts = [shown.Length == 0 ? UiText.Get("drive.empty") : string.Join(", ", shown)];
+        string? sharer = library.Kind switch
+        {
+            LibraryKind.SharedWithMe when withAddress && library.OwnerEmail.Length > 0 => $"{library.SharerName}, {library.OwnerEmail}",
+            LibraryKind.SharedWithMe => library.SharerName,
+            LibraryKind.SharedWithAll => UiText.Get("shared.everyone"),
+            _ => null,
+        };
+
+        return sharer is null ? library.Name : UiText.Format("shared.library", ("name", library.Name), ("sharer", sharer));
+    }
+
+    /// <summary>
+    /// What to know about a drive's libraries without opening it: that there are none, or which of them cannot be shown and
+    /// why. Null when all is as expected. The others are not listed, because Explorer does that better.
+    /// </summary>
+    public static string? Remark(Drive drive)
+    {
+        if (drive.Libraries.Count == 0)
+        {
+            return UiText.Get("drive.empty");
+        }
+
+        string[] websiteOnly = [.. drive.Libraries.Where(library => library.IsWebsiteOnly).Select(library => LibraryName(library))];
+        string[] unsupported = [.. drive.Libraries.Where(library => !library.IsSupported && !library.IsWebsiteOnly).Select(library => LibraryName(library))];
+        List<string> parts = [];
 
         if (unsupported.Length > 0)
         {
@@ -96,7 +133,7 @@ internal static class AccountText
             parts.Add(UiText.Format("drive.website-only", ("names", string.Join(", ", websiteOnly))));
         }
 
-        return string.Join(' ', parts);
+        return parts.Count > 0 ? string.Join(' ', parts) : null;
     }
 
     /// <summary>
@@ -105,20 +142,23 @@ internal static class AccountText
     /// </summary>
     public static string? Notice(LibraryState library) => library.Trouble switch
     {
-        LibraryTrouble.NoSpace => UiText.Format("library.no-space", ("name", library.Name)),
-        LibraryTrouble.NotAllowed when library.LibraryId.Length == 0 => UiText.Format("library.not-made", ("name", library.Name)),
-        LibraryTrouble.NotAllowed => UiText.Format("library.not-allowed", ("name", library.Name)),
-        LibraryTrouble.Damaged => UiText.Format("library.damaged", ("name", library.Name)),
+        LibraryTrouble.NoSpace => UiText.Format("library.no-space", ("name", Place(library.Name))),
+        LibraryTrouble.NotAllowed when library.LibraryId.Length == 0 => UiText.Format("library.not-made", ("name", Place(library.Name))),
+        LibraryTrouble.NotAllowed => UiText.Format("library.not-allowed", ("name", Place(library.Name))),
+        LibraryTrouble.Damaged => UiText.Format("library.damaged", ("name", Place(library.Name))),
         LibraryTrouble.Gone => UiText.Get("library.gone"),
-        LibraryTrouble.WebsiteOnly => UiText.Format("library.website-only", ("name", library.Name)),
-        LibraryTrouble.LeftBehind => UiText.Format("library.left-behind", ("name", library.Name)),
-        LibraryTrouble.DiskFull => UiText.Format("folder.disk-full", ("name", library.Name)),
-        LibraryTrouble.Other => UiText.Format("library.trouble", ("name", library.Name)),
-        _ when library.NotAllowed > 0 => UiText.Plural("library.kept", library.NotAllowed, ("name", library.Name)),
-        _ when library.NotDownloaded > 0 => UiText.Plural("library.not-downloaded", library.NotDownloaded, ("name", library.Name)),
-        _ when library.Waiting > 0 => UiText.Plural("library.waiting", library.Waiting, ("name", library.Name)),
+        LibraryTrouble.WebsiteOnly => UiText.Format("library.website-only", ("name", Place(library.Name))),
+        LibraryTrouble.LeftBehind => UiText.Format("library.left-behind", ("name", Place(library.Name))),
+        LibraryTrouble.DiskFull => UiText.Format("folder.disk-full", ("name", Place(library.Name))),
+        LibraryTrouble.Other => UiText.Format("library.trouble", ("name", Place(library.Name))),
+        _ when library.NotAllowed > 0 => UiText.Plural("library.kept", library.NotAllowed, ("name", Place(library.Name))),
+        _ when library.NotDownloaded > 0 => UiText.Plural("library.not-downloaded", library.NotDownloaded, ("name", Place(library.Name))),
+        _ when library.Waiting > 0 => UiText.Plural("library.waiting", library.Waiting, ("name", Place(library.Name))),
         _ => null,
     };
+
+    /// <summary>A place with forward slashes as the app shows it, such as "Shared with me \u203A Jane Smith \u203A Documents".</summary>
+    public static string Place(string path) => path.Replace("/", " \u203A ", StringComparison.Ordinal);
 
     /// <summary>Where on the server a synced folder's files are, such as "Documents \u203A Letters".</summary>
     /// <param name="library">The library's name.</param>

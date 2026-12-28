@@ -7,7 +7,7 @@ namespace SeafileSync.Local;
 
 /// <summary>What one drive shows of one library.</summary>
 /// <param name="LibraryId">The library.</param>
-/// <param name="FolderName">Its folder in the drive.</param>
+/// <param name="FolderName">Where its folder is in the drive. See <see cref="LibraryPlaces"/>.</param>
 /// <param name="RootId">
 /// The library's top folder in the state the drive shows. Null until it first shows one, and empty while it shows a
 /// state only in part.

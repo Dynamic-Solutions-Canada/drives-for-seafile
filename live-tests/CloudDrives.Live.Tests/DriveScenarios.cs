@@ -14,6 +14,9 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
     /// <summary>How long something may take that the server tells of by itself, in seconds. Asking takes up to 30.</summary>
     private const int Soon = 8;
 
+    /// <summary>How long a folder at the top of the drive has to keep its name before it becomes a library.</summary>
+    private static readonly TimeSpan FolderNameSettles = TimeSpan.FromSeconds(30);
+
     public (string Name, Func<Task> Body)[] All =>
     [
         ("the main drive is called Seafile and is the only one at first", OnlyTheMainDrive),
@@ -21,6 +24,9 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         ("a folder with 2,500 files is listed whole", ListsALargeFolder),
         ("a large file is read whole and in pieces", ReadsALargeFile),
         ("a library that is shared to read only refuses every change", IsReadOnly),
+        ("what others share is in a folder for each of them", NestsShared),
+        ("what a department or everyone shares is there too", NestsOtherShared),
+        ("files on their way are counted", TellsOfTransfers),
         ("a drive that was only half made is shown, or goes", MendsHalfMadeDrives),
         ("changes on the server show up", ShowsChanges),
         ("changes, locks and new names on the server show within seconds without anyone asking", ShowsChangesAtOnce),
@@ -102,17 +108,33 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         await administrator.UploadAsync(library, "folder/deep/a.txt", "a"u8.ToArray());
         await administrator.UploadAsync(library, "b.txt", "b"u8.ToArray());
         await administrator.ShareAsync(library, person, "r");
-        await Host.SendAsync("on main,shared-with-me");
-        string drive = Path.Combine(TestFolder.Drives, "Seafile - Shared with me");
-        string folder = Path.Combine(drive, "Protected");
+        string sharer = await SharedByAsync(administrator);
+        string folder = Path.Combine(sharer, "Protected");
         await RefreshUntilAsync(() => Directory.Exists(folder), "the shared library is there");
 
         string deep = Path.Combine(folder, "folder", "deep");
         string outside = Path.Combine(TestFolder.Root, "outside.txt");
         File.WriteAllText(outside, "outside");
 
-        await RefusedAsync(() => File.WriteAllText(Path.Combine(drive, "loose.txt"), "x"), "a file at the top of the drive");
-        await RefusedAsync(() => Directory.CreateDirectory(Path.Combine(drive, "New")), "a folder at the top of a drive for others' libraries");
+        // The folders around it hold nothing but what others share.
+        foreach (string holder in new[] { Shared, sharer })
+        {
+            await RefusedAsync(() => File.WriteAllText(Path.Combine(holder, "loose.txt"), "x"), "a loose file");
+            await RefusedAsync(() => Directory.CreateDirectory(Path.Combine(holder, "New")), "a new folder beside them");
+            await RefusedAsync(() => File.Move(outside, Path.Combine(holder, "outside.txt")), "moving a file there");
+            await RefusedAsync(() => Directory.Move(holder, holder + " 2"), "renaming a folder that holds libraries");
+            await RefusedAsync(() => Directory.Delete(holder, true), "deleting it");
+        }
+
+        string own = await person.CreateLibraryAsync("Stays outside");
+        string ownFolder = await LibraryAsync("Stays outside");
+        await person.UploadAsync(own, "folder/a.txt", "a"u8.ToArray());
+        await RefreshUntilAsync(() => Directory.Exists(Path.Combine(ownFolder, "folder")), "a folder in an own library");
+        await RefusedAsync(() => Directory.Move(Path.Combine(ownFolder, "folder"), Path.Combine(sharer, "folder")), "moving a folder next to shared libraries");
+        await RefusedAsync(() => Directory.Move(ownFolder, Path.Combine(sharer, "Stays outside")), "moving an own library there");
+        await RefusedAsync(() => Directory.Move(folder, Path.Combine(Main, "Protected")), "moving a shared library out");
+        Same(["folder/", "folder/a.txt = a"], await person.ReadAllAsync(own), "the own library on the server");
+
         await RefusedAsync(() => Directory.Move(folder, folder + " 2"), "renaming a library");
         await RefusedAsync(() => Directory.Delete(folder, true), "deleting a library");
         await RefusedAsync(() => File.WriteAllText(Path.Combine(deep, "new.txt"), "x"), "a new file in a folder that was never opened");
@@ -148,8 +170,171 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         await RefreshUntilAsync(() => TryWrite(moved, "now allowed"), "the file can be changed");
         await Wait.UntilAsync(async () => await administrator.ReadAsync(library, "folder/b.txt") == "now allowed", "the owner sees the change");
 
-        await Host.SendAsync("on main");
-        await Wait.UntilAsync(() => !Directory.Exists(drive), "the drive is gone");
+        await administrator.EndShareAsync(library, person);
+        await RefreshUntilAsync(() => !Directory.Exists(folder), "the library is gone once it is no longer shared");
+    }
+
+    /// <summary>
+    /// Several people share a library with the same name. Each is where its sharer's name says, and follows that name. None of
+    /// the folders around them ever becomes a library, not even when the app finds them again in a drive that was turned off.
+    /// </summary>
+    private async Task NestsShared()
+    {
+        // Nothing else may be shared, so that the folders come and go.
+        await EndSharesAsync();
+        await RefreshUntilAsync(() => !Directory.Exists(Shared), "there is no folder while nothing is shared");
+
+        await using TestServer friend = await administrator.AddPersonAsync("Bob Lee");
+        (string from, string fromFriend) = (await administrator.CreateLibraryAsync("Papers"), await friend.CreateLibraryAsync("Papers"));
+        string own = await person.CreateLibraryAsync("Papers");
+        await administrator.UploadAsync(from, "who.txt", "administrator"u8.ToArray());
+        await friend.UploadAsync(fromFriend, "who.txt", "friend"u8.ToArray());
+        await person.UploadAsync(own, "who.txt", "own"u8.ToArray());
+        await administrator.ShareAsync(from, person, "rw");
+        await friend.ShareAsync(fromFriend, person, "rw");
+
+        string first = Path.Combine(await SharedByAsync(administrator), "Papers");
+        string second = Path.Combine(Shared, "Bob Lee", "Papers");
+        string ownFolder = await LibraryAsync("Papers");
+        await RefreshUntilAsync(() => Directory.Exists(first) && Directory.Exists(second), "both are there");
+        Equal("administrator", File.ReadAllText(Path.Combine(first, "who.txt")), "what one shared");
+        Equal("friend", File.ReadAllText(Path.Combine(second, "who.txt")), "what the other shared");
+        Equal("own", File.ReadAllText(Path.Combine(ownFolder, "who.txt")), "the own one");
+        Check(IsMarkedSynced(Shared) && IsMarkedSynced(Path.GetDirectoryName(second)!), "the folders around them do not look as if they wait");
+
+        // Things can be moved between any two of them.
+        File.WriteAllText(Path.Combine(ownFolder, "given.txt"), "given");
+        await SettleAsync(person, own, ownFolder);
+        File.Move(Path.Combine(ownFolder, "given.txt"), Path.Combine(second, "given.txt"));
+        await Wait.UntilAsync(async () => await friend.ReadAsync(fromFriend, "given.txt") == "given" && await person.ReadAsync(own, "given.txt") is null, "a file moved to a shared library");
+        await SettleAsync(friend, fromFriend, second);
+
+        // The person gets another name.
+        await administrator.RenamePersonAsync(friend, "Robert Lee");
+        string renamed = Path.Combine(Shared, "Robert Lee", "Papers");
+        await RefreshUntilAsync(() => Directory.Exists(renamed) && !Directory.Exists(Path.GetDirectoryName(second)), "the folder follows its sharer's name");
+        Same(["given.txt = given", "who.txt = friend"], ReadAll(renamed), "what is in it");
+        await RefusedAsync(() => Directory.CreateDirectory(Path.Combine(Shared, "New")), "a new folder after that");
+
+        // An own library of that name goes first.
+        string namesake = await person.CreateLibraryAsync("Shared with me");
+        string moved = Path.Combine(Main, "Shared with me (2)", "Robert Lee", "Papers");
+        await RefreshUntilAsync(() => Directory.Exists(moved), "the folder makes room for an own library");
+        Equal("friend", File.ReadAllText(Path.Combine(moved, "who.txt")), "a file after that");
+        await person.DeleteLibraryAsync(namesake);
+        await RefreshUntilAsync(() => Directory.Exists(renamed) && !Directory.Exists(Path.Combine(Main, "Shared with me (2)")), "it has its name back");
+
+        // Turned off with something unsent in it, the drive leaves that where it was, and finds it there again.
+        try
+        {
+            await Host.AnswerAsync("500", "PUT /seafhttp/");
+            File.WriteAllText(Path.Combine(renamed, "unsent.txt"), "unsent");
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            await Host.SendAsync("on none");
+            await Wait.UntilAsync(() => RegisteredLabels().Length == 0 && !Directory.Exists(first), "the drive is turned off", 70);
+            Same(["unsent.txt = unsent"], ReadAll(renamed), "what is left here");
+        }
+        finally
+        {
+            await Host.AnswerAsUsualAsync();
+            await Host.SendAsync("on main");
+        }
+
+        await RefreshUntilAsync(async () => await friend.ReadAsync(fromFriend, "unsent.txt") == "unsent", "what was left is on the server");
+        await RefreshUntilAsync(() => Directory.Exists(first), "the other one is back");
+        await SettleAsync(friend, fromFriend, renamed);
+
+        // What belongs to nobody would have become a library by now.
+        await Task.Delay(FolderNameSettles + WouldHaveArrived);
+        Equal(null, await person.FindLibraryAsync("Shared with me"), "a library made of the folder");
+        Check(await person.FindLibraryAsync("Robert Lee") is null && await administrator.FindLibraryAsync("Robert Lee") is null, "no library made of a person's folder");
+
+        // Each goes with its last library.
+        await friend.EndShareAsync(fromFriend, person);
+        await RefreshUntilAsync(() => !Directory.Exists(Path.GetDirectoryName(renamed)), "a person who shares nothing has no folder");
+        Equal("administrator", File.ReadAllText(Path.Combine(first, "who.txt")), "the other one's");
+        await administrator.EndShareAsync(from, person);
+        await RefreshUntilAsync(() => !Directory.Exists(Shared), "the folder is gone with the last library");
+        Equal("own", File.ReadAllText(Path.Combine(ownFolder, "who.txt")), "the own library");
+    }
+
+    /// <summary>A department's library that is shared with one person outside it, and one that is shared with everyone.</summary>
+    private async Task NestsOtherShared()
+    {
+        TestDepartment department = await AddDepartmentAsync(administrator, administrator, "Plans");
+        await administrator.UploadAsync(department.Library, "plan.txt", "plan"u8.ToArray());
+        await administrator.ShareFromDepartmentAsync(department.Id, department.Library, person, "r");
+        string handbook = await administrator.CreateLibraryAsync("Handbook");
+        await administrator.UploadAsync(handbook, "rules.txt", "rules"u8.ToArray());
+        await administrator.ShareWithEveryoneAsync(handbook, "r");
+
+        try
+        {
+            string plan = Path.Combine(Shared, department.Label["Seafile - ".Length..], "Plans", "plan.txt");
+            string rules = Path.Combine(Shared, "Everyone", "Handbook", "rules.txt");
+            await RefreshUntilAsync(() => File.Exists(plan) && File.Exists(rules), "both are there");
+            Equal("plan", File.ReadAllText(plan), "the department's file");
+            Equal("rules", File.ReadAllText(rules), "everyone's file");
+            await RefusedAsync(() => File.WriteAllText(rules, "x"), "changing it");
+        }
+        finally
+        {
+            await administrator.DeleteLibraryAsync(handbook);
+        }
+
+        await RefreshUntilAsync(() => !Directory.Exists(Path.Combine(Shared, "Everyone")), "the folder for everyone's is gone again");
+    }
+
+    /// <summary>What the tray icon and its popup say while files are on their way.</summary>
+    private async Task TellsOfTransfers()
+    {
+        string library = await person.CreateLibraryAsync("On the way");
+        byte[] contents = RandomNumberGenerator.GetBytes(12 * 1024 * 1024);
+        await person.UploadAsync(library, "opened.bin", contents);
+
+        for (int file = 0; file < 5; file++)
+        {
+            await person.UploadAsync(library, $"kept/{file}.bin", RandomNumberGenerator.GetBytes(3 * 1024 * 1024));
+        }
+
+        string folder = await LibraryAsync("On the way");
+        await RefreshUntilAsync(() => Directory.Exists(Path.Combine(folder, "kept")), "the folder is listed");
+        await Wait.UntilAsync(async () => await Host.SendAsync("transfers") == "0 up, 0 down", "nothing is on its way");
+
+        try
+        {
+            await Host.AnswerAsync("slow", "/block");
+            Task<byte[]> opening = Task.Run(() => File.ReadAllBytes(Path.Combine(folder, "opened.bin")));
+            await Wait.UntilAsync(async () => await Host.SendAsync("transfers") == "0 up, 1 down", "one file that a program opens");
+            Check((await opening).AsSpan().SequenceEqual(contents), "the file's contents");
+
+            string kept = Path.Combine(folder, "kept");
+            File.SetAttributes(kept, File.GetAttributes(kept) | AlwaysKeep);
+            await Wait.UntilAsync(async () => await Host.SendAsync("transfers") is "0 up, 5 down" or "0 up, 4 down", "the files of a folder that is to be kept");
+            await Wait.UntilAsync(() => Enumerable.Range(0, 5).All(file => IsHere(Path.Combine(kept, $"{file}.bin"))), "all of them are here");
+
+            for (int file = 0; file < 3; file++)
+            {
+                File.WriteAllBytes(Path.Combine(folder, $"new {file}.bin"), RandomNumberGenerator.GetBytes(4 * 1024 * 1024));
+            }
+
+            await Wait.UntilAsync(async () => await Host.SendAsync("transfers") is "3 up, 0 down" or "2 up, 0 down", "the files that are sent");
+        }
+        finally
+        {
+            await Host.AnswerAsUsualAsync();
+        }
+
+        await Wait.UntilAsync(async () => (await person.ListAsync(library, "")).Count == 5, "all of them are on the server");
+        await Wait.UntilAsync(async () => await Host.SendAsync("transfers") == "0 up, 0 down", "nothing is on its way any more");
+    }
+
+    private async Task EndSharesAsync()
+    {
+        foreach (string shared in await person.ListSharedLibrariesAsync())
+        {
+            await administrator.EndShareAsync(shared, person);
+        }
     }
 
     /// <summary>
@@ -158,15 +343,11 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
     /// </summary>
     private async Task MendsHalfMadeDrives()
     {
-        const string name = "Seafile - Shared with me";
-        const string key = "shared-with-me";
-        string library = await administrator.CreateLibraryAsync("Half made");
-        await administrator.UploadAsync(library, "a.txt", "a"u8.ToArray());
-        await administrator.ShareAsync(library, person, "rw");
-        string drive = Path.Combine(TestFolder.Drives, name);
-        string folder = Path.Combine(drive, "Half made");
+        TestDepartment department = await AddDepartmentAsync(administrator, person, "Half made");
+        (string key, string drive, string library, string folder) = (department.Key, department.Drive, department.Library, department.Folder);
+        await person.UploadAsync(library, "a.txt", "a"u8.ToArray());
         string id = SyncRoots.IdFor("test", key);
-        RegisteredRoot half = new(id, drive, name);
+        RegisteredRoot half = new(id, drive, department.Label);
 
         await Host.SendAsync($"on main,{key}");
         await RefreshUntilAsync(() => File.Exists(Path.Combine(folder, "a.txt")), "the drive shows its library");
@@ -191,8 +372,8 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
         // Otherwise the next start shows it, and sends that.
         await SyncRoots.RegisterAsync(half, DriveHost.DriveIcon, CancellationToken.None);
         await Host.StartAsync();
-        await RefreshUntilAsync(async () => (await administrator.ReadAllAsync(library)).Contains("new.txt = new"), "what was not sent is on the server");
-        await SettleAsync(administrator, library, folder);
+        await RefreshUntilAsync(async () => (await person.ReadAllAsync(library)).Contains("new.txt = new"), "what was not sent is on the server");
+        await SettleAsync(person, library, folder);
         await Host.SendAsync("on main");
         await RefreshUntilAsync(() => !Directory.Exists(drive), "the drive is gone");
     }
@@ -290,24 +471,22 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
 
     private async Task TurnsADepartmentOnAndOff()
     {
-        // Departments outlast a run, and the server allows each name once.
-        string department = "Family " + Guid.NewGuid().ToString("N")[..6];
-        (int id, string library) = await administrator.CreateDepartmentAsync(department, "Family Files", person);
+        TestDepartment department = await AddDepartmentAsync(administrator, person, "Family Files");
+        (string library, string drive) = (department.Library, department.Drive);
         await person.UploadAsync(library, "photo.txt", "photo"u8.ToArray());
-        string drive = Path.Combine(TestFolder.Drives, "Seafile - " + department);
-        string file = Path.Combine(drive, "Family Files", "photo.txt");
+        string file = Path.Combine(department.Folder, "photo.txt");
 
         await Host.SendAsync("refresh");
         await Task.Delay(TimeSpan.FromSeconds(2));
         Check(!Directory.Exists(drive), "a new department has no drive until it is turned on");
 
-        await Host.SendAsync($"on main,group-{id}");
+        await Host.SendAsync($"on main,{department.Key}");
         await Wait.UntilAsync(() => File.Exists(file), "the department's drive is there");
-        Same(["Seafile", "Seafile - " + department], RegisteredLabels(), "drives registered with Windows");
-        Same(["Seafile", "Seafile - " + department], SidebarLabels(), "drives in Explorer's sidebar");
+        Same(["Seafile", department.Label], RegisteredLabels(), "drives registered with Windows");
+        Same(["Seafile", department.Label], SidebarLabels(), "drives in Explorer's sidebar");
         Equal("photo", File.ReadAllText(file), "a file in it");
         await RefusedAsync(() => Directory.CreateDirectory(Path.Combine(drive, "New")), "a new library in a department's drive");
-        File.WriteAllText(Path.Combine(drive, "Family Files", "last.txt"), "written just before");
+        File.WriteAllText(Path.Combine(department.Folder, "last.txt"), "written just before");
 
         await Host.SendAsync("on main");
         await Wait.UntilAsync(() => !Directory.Exists(drive), "the department's drive is gone");
@@ -412,9 +591,9 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
     /// </summary>
     private async Task WorksBehindALink()
     {
-        string library = await administrator.CreateLibraryAsync("Behind a link");
-        await administrator.UploadAsync(library, "folder/deep/a.txt", "a"u8.ToArray());
-        await administrator.ShareAsync(library, person, "rw");
+        TestDepartment department = await AddDepartmentAsync(administrator, person, "Behind a link");
+        string library = department.Library;
+        await person.UploadAsync(library, "folder/deep/a.txt", "a"u8.ToArray());
         string real = TestFolder.Drives + " elsewhere";
         string link = TestFolder.Drives + " link";
         Directory.CreateDirectory(real);
@@ -422,22 +601,22 @@ internal sealed class DriveScenarios(TestServer administrator, TestServer person
 
         await Host.StopAsync();
         await Host.StartAsync(link);
-        await Host.SendAsync("on main,shared-with-me");
-        string drive = Path.Combine(link, "Seafile - Shared with me");
-        string folder = Path.Combine(drive, "Behind a link");
+        await Host.SendAsync($"on main,{department.Key}");
+        string drive = Path.Combine(link, department.Label);
+        string folder = Path.Combine(drive, department.LibraryName);
         await RefreshUntilAsync(() => Directory.Exists(folder), "the drive is shown");
 
         Same(["deep"], Names(Path.Combine(folder, "folder")), "a folder that nobody opened before");
         Equal("a", File.ReadAllText(Path.Combine(folder, "folder", "deep", "a.txt")), "a file in it");
         await RefusedAsync(() => Directory.Move(folder, folder + " 2"), "renaming a library");
-        string straight = Path.Combine(real, "Seafile - Shared with me", "Behind a link");
+        string straight = Path.Combine(real, department.Label, department.LibraryName);
         await RefusedAsync(() => Directory.Move(straight, straight + " 2"), "renaming it by its real path");
-        Same(["folder/", "folder/deep/", "folder/deep/a.txt = a"], await administrator.ReadAllAsync(library), "the server");
+        Same(["folder/", "folder/deep/", "folder/deep/a.txt = a"], await person.ReadAllAsync(library), "the server");
 
         File.WriteAllText(Path.Combine(folder, "folder", "new.txt"), "new");
-        await Wait.UntilAsync(async () => await administrator.ReadAsync(library, "folder/new.txt") == "new", "a new file is on the server");
+        await Wait.UntilAsync(async () => await person.ReadAsync(library, "folder/new.txt") == "new", "a new file is on the server");
         File.Delete(Path.Combine(folder, "folder", "new.txt"));
-        await Wait.UntilAsync(async () => await administrator.ReadAsync(library, "folder/new.txt") is null, "a deletion is on the server");
+        await Wait.UntilAsync(async () => await person.ReadAsync(library, "folder/new.txt") is null, "a deletion is on the server");
 
         // A program can empty a library as it can any folder, but the library itself stays.
         await RefusedAsync(() => Directory.Delete(folder, true), "deleting a library");

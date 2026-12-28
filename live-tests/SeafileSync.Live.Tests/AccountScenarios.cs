@@ -83,10 +83,15 @@ internal sealed class AccountScenarios(TestServer server)
         Harness.Check(FindIn(DriveLayout.MainKey, own) is { CanWrite: true, IsSupported: true }, "the own library in the main drive");
         Harness.Check(FindIn(DriveLayout.MainKey, encrypted) is { Encrypted: true, IsSupported: false }, "the encrypted library, which cannot be opened yet");
         Harness.Check(FindIn(DriveLayout.GroupKey(department), departmentLibrary).CanWrite, "the department's library in its drive");
-        Harness.Check(!FindIn(DriveLayout.SharedWithMeKey, shared).CanWrite, "the shared library, read only");
+        Library fromFriend = FindIn(DriveLayout.MainKey, shared);
+        Harness.Check(!fromFriend.CanWrite, "the shared library, read only");
+        Harness.Equal(LibraryKind.SharedWithMe, fromFriend.Kind, "its kind");
+        Harness.Equal(await friend.GetNameAsync(), fromFriend.OwnerName, "who shared it");
+        Harness.Check(fromFriend.OwnerEmail.StartsWith("friend-", StringComparison.Ordinal), $"their address, not {fromFriend.OwnerEmail}");
+        Harness.Check(FindIn(DriveLayout.MainKey, own) is { OwnerName: "", OwnerEmail: "" }, "no sharer for an own library");
 
         Drive family = drives.Single(drive => drive.Key == DriveLayout.GroupKey(department));
         Harness.Equal(DriveKind.Department, family.Kind, "kind");
-        Harness.Equal($"Seafile - Family {mark}", DriveLabels.For(family, "Shared with me", "Shared with all"), "label");
+        Harness.Equal($"Seafile - Family {mark}", DriveLabels.For(family), "label");
     }
 }

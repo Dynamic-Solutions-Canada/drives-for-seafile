@@ -13,13 +13,15 @@ namespace CloudDrives;
 /// </remarks>
 internal static class FolderProtection
 {
-    private const FileSystemRights Changes = FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories | FileSystemRights.WriteExtendedAttributes;
+    private const FileSystemRights NewItems = FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories;
+
+    private const FileSystemRights Changes = NewItems | FileSystemRights.WriteExtendedAttributes;
 
     /// <summary>Refuses new files directly in this folder, but not inside the folders it has.</summary>
     /// <param name="folder">The folder.</param>
     /// <param name="foldersToo">Whether to refuse new folders in it as well.</param>
     public static void RefuseNewItems(string folder, bool foldersToo) =>
-        Apply(folder, foldersToo ? FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories : FileSystemRights.CreateFiles, InheritanceFlags.None);
+        Apply(folder, foldersToo ? NewItems : FileSystemRights.CreateFiles, InheritanceFlags.None);
 
     /// <summary>
     /// Refuses anything new, and changes to any file, in this folder and everything below it.
@@ -32,6 +34,13 @@ internal static class FolderProtection
     /// </summary>
     public static void AllowChanges(string folder) =>
         Apply(folder, Changes, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, AccessControlType.Allow);
+
+    /// <summary>Whether <see cref="RefuseNewItems"/> was last used on a folder, for files and folders.</summary>
+    public static bool RefusesNewItems(string folder) =>
+        OwnRules(new DirectoryInfo(folder).GetAccessControl()).Any(rule =>
+            rule.AccessControlType == AccessControlType.Deny
+            && rule.InheritanceFlags == InheritanceFlags.None
+            && (rule.FileSystemRights & ~FileSystemRights.Synchronize) == NewItems);
 
     /// <summary>Whether <see cref="RefuseChanges"/> was last used on a folder.</summary>
     public static bool RefusesChanges(string folder) =>

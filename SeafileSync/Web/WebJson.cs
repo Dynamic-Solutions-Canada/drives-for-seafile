@@ -38,6 +38,10 @@ internal sealed record LibraryAnswer
 
     public string? Owner { get; init; }
 
+    public string? OwnerName { get; init; }
+
+    public string? OwnerContactEmail { get; init; }
+
     public string? Permission { get; init; }
 
     // Written as true, 1 or "" by different server versions.

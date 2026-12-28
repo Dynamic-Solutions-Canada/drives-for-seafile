@@ -154,7 +154,7 @@ internal static class DriveRemoval
             // Windows refuses to list a drive that was registered and never connected, as when the app was stopped in between.
             using DriveConnection? connection = CanBeListed(registered.Folder) ? null : DriveConnection.Open(registered.Folder, NoContents.Instance);
 
-            foreach (string library in Directory.EnumerateDirectories(registered.Folder).ToArray())
+            foreach (string library in HolderFolders.LibraryFoldersIn(registered.Folder).Select(found => Path.Combine(registered.Folder, found.Place)))
             {
                 if (downloaded == DownloadedFiles.Recycle)
                 {
@@ -163,6 +163,8 @@ internal static class DriveRemoval
 
                 RemoveLibrary(library, keepDownloaded: downloaded != DownloadedFiles.Delete);
             }
+
+            HolderFolders.ClearEmpty(registered.Folder);
         }
 
         SyncRoots.Unregister(registered.Id);
@@ -173,6 +175,8 @@ internal static class DriveRemoval
 
         if (Directory.Exists(registered.Folder))
         {
+            // Those that still hold something keep their rule, by which the drive knows them when it gets its folder back.
+            HolderFolders.ClearEmpty(registered.Folder);
             FolderProtection.Clear(registered.Folder);
 
             if (ListedItem.In(registered.Folder).Count == 0)

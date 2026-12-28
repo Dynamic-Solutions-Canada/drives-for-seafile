@@ -151,6 +151,9 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
             _ => LibraryKind.SharedWithMe,
         };
 
+        // A department shares what is its own under an account that nobody knows. The server gives its name in another field.
+        bool isDepartments = kind == LibraryKind.SharedWithMe && !string.IsNullOrEmpty(answer.GroupName);
+
         return new Library
         {
             Id = answer.Id,
@@ -159,6 +162,8 @@ public sealed class AccountClient(SeafileHttp http, string? signInToken = null)
             GroupId = kind == LibraryKind.Group ? answer.GroupId : null,
             GroupName = kind == LibraryKind.Group ? answer.GroupName : null,
             Owner = answer.Owner ?? string.Empty,
+            OwnerName = (isDepartments ? answer.GroupName : kind == LibraryKind.SharedWithMe ? answer.OwnerName : null) ?? string.Empty,
+            OwnerEmail = (kind == LibraryKind.SharedWithMe && !isDepartments ? answer.OwnerContactEmail : null) ?? string.Empty,
             CanWrite = answer.Permission is "rw" or "admin",
             Encrypted = answer.Encrypted,
             FormatVersion = answer.Version,

@@ -6,6 +6,7 @@ Drives for Seafile is a WinUI 3 tray app that shows Seafile libraries as drives 
 
 This repo follows the shared standards at https://github.com/Dynamic-Solutions-Canada/app-standards. Read the index for this stack, https://github.com/Dynamic-Solutions-Canada/app-standards/blob/main/stacks/windows.md, then the topic file for the area you are changing. Where this file differs from the standards, this file wins and says why.
 
+- A double click on the tray icon opens the settings window, where TRAY-4 has it do the same as a single click. The maintainer wants it that way. `SecondClick` notices one whose second click lands on the popup, which covers an icon in the panel behind the arrow.
 - Interface text is English only until the wording settles. The family's other languages come before the first release (LOC-3).
 
 ## Architecture
@@ -15,6 +16,8 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 | Account requests: sign-in, libraries, departments | `SeafileSync/Web/AccountClient.cs` |
 | Sync requests and stored formats | `SeafileSync/Protocol/`, `SeafileSync/Objects/`, described in `docs/protocol.md` |
 | Which library is in which drive, and drive names | `SeafileSync/Drives/` |
+| Where in its drive a library is, and what the folders around shared ones are called | `SeafileSync/Local/LibraryPlaces.cs`, `FolderNames.cs`; those folders on Windows in `CloudDrives/HolderFolders.cs` |
+| Counting files on their way, for the tray icon and its popup | `SeafileSync/Sync/Transfers.cs`; drawing it in `DrivesForSeafile/Classes/TrayIconRenderer.cs` |
 | Names Windows cannot hold, and files to leave out | `SeafileSync/Local/LocalNames.cs`, `SeafileSync/Trees/FolderView.cs` |
 | Syncing both ways: rounds, second copies, held deletions | `SeafileSync/Sync/`, starting at `LibrarySync.cs`; where a round looks in `NoticedFolders.cs`; sending contents in `FileUploads.cs`; the records it compares are in `SeafileSync/Trees/` |
 | Locks and folder rights: what the server says, open documents, what a menu offers | `SeafileSync/Sync/RulesWatch.cs`, `DocumentLocks.cs`, `LockChoice.cs`; what they hold back in `ChangeRules.cs`, `HeldChanges.cs`, `ItemProtection.cs` |
@@ -59,6 +62,7 @@ This repo follows the shared standards at https://github.com/Dynamic-Solutions-C
 - **Never keep a person's file open longer than one read.** Windows refuses programs that save by replacing it meanwhile. `BriefFile` is for that.
 - **A `FolderPair` never changes.** Syncing a folder with another place, or another folder in its place, is a new pair with a new ID, so that both sides are compared afresh.
 - **Windows takes one answer per question about a folder.** It has to hold every item, also when there are thousands.
+- **A library is not always directly in its drive.** A shared one is two folders down. Use `LibrarySet.Locate` to find out which library a path is in, and `HolderFolders.LibraryFoldersIn` to list the folders that libraries are in.
 - **What this app does itself raises none of Windows' questions,** so moving a folder with online files out of a drive from inside the app leaves files nobody can open.
 - **Registering a drive fails now and then for no reason;** `SyncRoots` tries again. A drive can only be registered by an installed package, never by a program started from a folder.
 - **Explorer's menu has one entry for the app, "Seafile", and the commands are under it** (`CloudDrives/Explorer/CommandGroup.cs`). If the package manifest named several, Windows would put them under the app's name. The class IDs of that entry and of the maker of pictures are in three places: the manifest twice, and the code. The Windows tests have a manifest of their own. Windows waits for its answers while the menu opens, so they come from memory and never from the server.

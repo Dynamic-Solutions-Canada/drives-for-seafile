@@ -16,7 +16,8 @@ namespace CloudDrives;
 internal sealed record DriveOptions(string AccountId, string Key, string Label, string ParentFolder, string Icon, bool TakesNewLibraries);
 
 /// <summary>
-/// One drive in Explorer: a folder registered with Windows that has a folder for each of its libraries.
+/// One drive in Explorer: a folder registered with Windows that has a folder for each of its libraries, and folders around
+/// those that others shared.
 /// </summary>
 internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
 {
@@ -40,7 +41,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
     private MountedDrive(DriveOptions options, string folder, LibraryServices services)
     {
         (_options, _services, Folder) = (options, services, folder);
-        _keptFiles = new KeptFiles(folder, ListNow);
+        _keptFiles = new KeptFiles(folder, ListNow, services.Transfers);
         _moved = new MovedItems(new MovedPlaces(folder));
         _libraries = new LibrarySet(options, folder, services, _keptFiles.Download, _moved);
         _libraries.Changed += OnLibraryChanged;
@@ -170,19 +171,15 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
             return null;
         }
 
-        (string first, string below) = Split(fullPath[(Folder.Length + 1)..]);
-        return below.Length > 0 && _libraries.At(first) is { } library ? (library, ToRelative(below)) : null;
+        return _libraries.Locate(fullPath[(Folder.Length + 1)..]) is { Below.Length: > 0 } found ? (found.Library, ToRelative(found.Below)) : null;
     }
 
     /// <summary>Finds out what the server knows a file, a folder or a library in this drive as. Null for anything else.</summary>
     public DriveItem? FindItem(string fullPath)
     {
-        if (Find(fullPath) is { } found)
-        {
-            return found.Library.Describe(found.Relative);
-        }
-
-        return fullPath.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase) ? _libraries.At(fullPath[(Folder.Length + 1)..])?.Describe(string.Empty) : null;
+        return fullPath.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase) && _libraries.Locate(fullPath[(Folder.Length + 1)..]) is { } found
+            ? found.Library.Describe(ToRelative(found.Below))
+            : null;
     }
 
     /// <summary>Lets everything wait that is sent or downloaded by itself, or no longer.</summary>
@@ -213,7 +210,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         FolderListing listing = new(library.Local, Path.Combine(Folder, path), question);
         bool isKnown = await library.ListAsync(folder.Key, listing, cancellation).ConfigureAwait(false);
 
-        if (!isKnown && _libraries.At(Split(path).First) != library)
+        if (!isKnown && _libraries.Locate(path)?.Library != library)
         {
             // A move to this library was cut short, and what was in the folder is shown again where it came from.
             question.CompleteFolder();
@@ -223,7 +220,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         return isKnown;
     }
 
-    public Task ReadAsync(
+    public async Task ReadAsync(
         PlaceholderIdentity identity,
         long offset,
         long length,
@@ -233,17 +230,20 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
         // A file that was moved here still has its contents in the library it came from until it was sent, whether or
         // not that library is in this drive.
         FileReader reader = _libraries.Find(identity.LibraryId)?.Reader ?? new FileReader(_services.Connect(identity.LibraryId), _services.Blocks);
-        return reader.ReadAsync(identity.FileId!, offset, length, deliver, cancellation);
+
+        // Windows asks for a large file in several parts.
+        using (_services.Transfers.Begin(TransferDirection.Download, (identity.LibraryId, identity.Key)))
+        {
+            await reader.ReadAsync(identity.FileId!, offset, length, deliver, cancellation).ConfigureAwait(false);
+        }
     }
 
     public bool MayDelete(PlaceholderIdentity? item, string path, bool isMeant)
     {
-        (string first, string below) = Split(path);
-
-        if (_libraries.At(first) is not { } library)
+        if (_libraries.Locate(path) is not (LibraryFolder library, string below))
         {
-            // A folder that is no library yet may go. The drive itself may not.
-            return path.Length > 0;
+            // A folder that is no library yet may go. The drive itself may not, nor what holds libraries.
+            return path.Length > 0 && !IsHolder(item, path);
         }
 
         if (below.Length == 0 || !library.CanWrite)
@@ -268,11 +268,15 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
 
     public async ValueTask<bool> MayMoveAsync(PlaceholderIdentity? item, string path, string? target)
     {
-        (string first, string below) = Split(path);
-
-        if (_libraries.At(first) is not { } library)
+        if (target is not null && _libraries.IsHolder(LibraryPlaces.FolderOf(target)))
         {
-            return path.Length > 0;
+            // Nothing but libraries goes there.
+            return false;
+        }
+
+        if (_libraries.Locate(path) is not (LibraryFolder library, string below))
+        {
+            return path.Length > 0 && !IsHolder(item, path);
         }
 
         if (below.Length == 0 || !library.CanWrite)
@@ -280,15 +284,14 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
             return false;
         }
 
-        (string place, string goalBelow) = target is null ? (string.Empty, string.Empty) : Split(target);
-        LibraryFolder? goal = _libraries.At(place);
+        (LibraryFolder? goal, string goalBelow) = target is not null && _libraries.Locate(target) is { } there ? there : (null, string.Empty);
         string goalPath = ToRelative(goalBelow);
         goal?.Local.ExpectIn(goalPath.Contains('/') ? goalPath[..goalPath.LastIndexOf('/')] : string.Empty);
 
         if (goal == library)
         {
             // Within the library nothing has to be known about what is in a folder.
-            _moved.Stir(place);
+            _moved.Stir(library.Place);
             return library.MayMove(item, ToRelative(below), goalPath);
         }
 
@@ -304,7 +307,7 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
             return true;
         }
 
-        _moved.Expect(place);
+        _moved.Expect(goal?.Place ?? FirstOf(target));
 
         if (IsFolder(Path.Combine(Folder, path)))
         {
@@ -400,11 +403,13 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
 
     private static string ToRelative(string path) => path.Replace('\\', '/');
 
-    private static (string First, string Below) Split(string path)
-    {
-        int end = path.IndexOf('\\', StringComparison.Ordinal);
-        return end < 0 ? (path, string.Empty) : (path[..end], path[(end + 1)..]);
-    }
+    /// <summary>The name of the folder directly in the drive that something is in, or its own.</summary>
+    private static string FirstOf(string path) => path.IndexOf('\\', StringComparison.Ordinal) is >= 0 and int end ? path[..end] : path;
+
+    /// <summary>Whether something is a folder that only holds libraries.</summary>
+    /// <param name="item">What it stands for. Null for something this app did not make.</param>
+    /// <param name="path">Where it is.</param>
+    private bool IsHolder(PlaceholderIdentity? item, string path) => item?.IsHolder == true || _libraries.IsHolder(path);
 
     /// <summary>Lists a folder and every folder below it that nobody opened yet.</summary>
     private async Task ListAllAsync(string fullPath, CancellationToken cancellation)
@@ -460,14 +465,10 @@ internal sealed class MountedDrive : IDriveContents, IAsyncDisposable
             return;
         }
 
-        (string first, string below) = Split(path);
-
-        if (below.Length == 0 || _libraries.At(first) is not { } changed)
+        if (_libraries.Locate(path) is { Below.Length: > 0 } changed)
         {
-            return;
+            changed.Library.NoticeItem(ToRelative(changed.Below), isGone);
         }
-
-        changed.NoticeItem(ToRelative(below), isGone);
     }
 
     private void OnLibraryChanged(LibraryFolder library, bool isRoundOver)

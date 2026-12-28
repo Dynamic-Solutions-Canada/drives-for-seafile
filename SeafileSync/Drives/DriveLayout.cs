@@ -5,16 +5,12 @@ namespace SeafileSync.Drives;
 /// <summary>What a drive holds.</summary>
 public enum DriveKind
 {
-    /// <summary>The account's own libraries. Every account has this one.</summary>
+    /// <summary>The account's own libraries, and those that others shared with it. Every account has this one.</summary>
     Main,
 
     Department,
 
     Group,
-
-    SharedWithMe,
-
-    SharedWithAll,
 }
 
 /// <summary>One possible entry in Explorer's sidebar and the libraries it would hold.</summary>
@@ -32,14 +28,12 @@ public sealed record Drive(string Key, DriveKind Kind, string GroupName, IReadOn
 public static class DriveLayout
 {
     public const string MainKey = "main";
-    public const string SharedWithMeKey = "shared-with-me";
-    public const string SharedWithAllKey = "shared-with-all";
 
     /// <summary>
     /// Lists every drive the account could have. A department or group is listed even when it has no libraries yet,
     /// as far as the server tells us about it, so that it can be turned on beforehand.
     /// </summary>
-    /// <returns>The main drive, then departments, groups and the shared drives, each set by name.</returns>
+    /// <returns>The main drive, then departments and groups, each set by name.</returns>
     public static IReadOnlyList<Drive> Arrange(IEnumerable<Library> libraries, IEnumerable<Department> departments)
     {
         ILookup<LibraryKind, Library> byKind = libraries.ToLookup(library => library.Kind);
@@ -53,16 +47,15 @@ public static class DriveLayout
             .Where(group => !known.ContainsKey(group.Key))
             .Select(group => new Drive(GroupKey(group.Key), DriveKind.Group, group.First().GroupName ?? string.Empty, Sorted(group)));
 
-        List<Drive> drives =
+        // The first way counts that a library is listed in. An own one can be shared with everyone as well.
+        IEnumerable<Library> main = [.. byKind[LibraryKind.Mine], .. byKind[LibraryKind.SharedWithMe], .. byKind[LibraryKind.SharedWithAll]];
+
+        return
         [
-            new(MainKey, DriveKind.Main, string.Empty, Sorted(byKind[LibraryKind.Mine])),
+            new(MainKey, DriveKind.Main, string.Empty, Sorted(main)),
             .. ByName(departmentDrives),
             .. ByName(groupDrives),
         ];
-
-        AddIfAny(drives, SharedWithMeKey, DriveKind.SharedWithMe, byKind[LibraryKind.SharedWithMe]);
-        AddIfAny(drives, SharedWithAllKey, DriveKind.SharedWithAll, byKind[LibraryKind.SharedWithAll]);
-        return drives;
     }
 
     /// <summary>
@@ -71,28 +64,18 @@ public static class DriveLayout
     /// </summary>
     public static string GroupKey(int groupId) => $"group-{groupId}";
 
-    private static void AddIfAny(List<Drive> drives, string key, DriveKind kind, IEnumerable<Library> libraries)
-    {
-        IReadOnlyList<Library> sorted = Sorted(libraries);
-
-        if (sorted.Count > 0)
-        {
-            drives.Add(new Drive(key, kind, string.Empty, sorted));
-        }
-    }
-
     private static IOrderedEnumerable<Drive> ByName(IEnumerable<Drive> drives) =>
         drives.OrderBy(drive => drive.GroupName, StringComparer.CurrentCultureIgnoreCase).ThenBy(drive => drive.Key, StringComparer.Ordinal);
 
     /// <summary>
     /// Orders libraries by name, dropping repeats: one shared with the account both directly and through a role is
-    /// listed twice. Where the two differ, the one that allows changes wins.
+    /// listed twice. The first one stays, and may be changed when that is allowed in any of the ways.
     /// </summary>
     private static IReadOnlyList<Library> Sorted(IEnumerable<Library> libraries) =>
     [
         .. libraries
-            .OrderByDescending(library => library.CanWrite)
-            .DistinctBy(library => library.Id)
+            .GroupBy(library => library.Id)
+            .Select(ways => ways.First() with { CanWrite = ways.Any(library => library.CanWrite) })
             .OrderBy(library => library.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(library => library.Id, StringComparer.Ordinal),
     ];

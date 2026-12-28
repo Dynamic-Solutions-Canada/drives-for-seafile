@@ -72,12 +72,19 @@ internal sealed class TestServer : IAsyncDisposable
     public async Task<TestServer> AddPersonAsync(string name)
     {
         await FreePlaces.WaitAsync();
-        string email = $"{name}-{Guid.NewGuid():N}@example.com";
+        string email = $"{name.Replace(" ", "-", StringComparison.Ordinal)}-{Guid.NewGuid():N}@example.com";
         const string password = "Throwaway-1-password";
         JsonNode? person = await SendAsync(HttpMethod.Post, "api/v2.1/admin/users/", Form(("email", email), ("password", password), ("name", name)));
         // The server gives every account a name of its own, which is not the address it was made with.
         return await SignInAsync(Address, Text(person, "email"), password, this);
     }
+
+    /// <summary>What other people see this account called.</summary>
+    public async Task<string> GetNameAsync() => Text(await SendAsync(HttpMethod.Get, "api2/account/info/"), "name");
+
+    /// <summary>Gives a person another name. Only the administrator can.</summary>
+    public Task RenamePersonAsync(TestServer person, string name) =>
+        SendAsync(HttpMethod.Put, $"api/v2.1/admin/users/{Uri.EscapeDataString(person.User)}/", Form(("name", name)));
 
     public async Task<string> CreateLibraryAsync(string name) =>
         Text(await SendAsync(HttpMethod.Post, "api2/repos/", Form(("name", name))), "repo_id");
@@ -108,10 +115,32 @@ internal sealed class TestServer : IAsyncDisposable
     {
         JsonNode? group = await SendAsync(HttpMethod.Post, "api/v2.1/admin/address-book/groups/", Form(("group_name", name), ("parent_group", "-1"), ("group_owner", "system admin")));
         int id = group!["id"]!.GetValue<int>();
-        await SendAsync(HttpMethod.Post, $"api/v2.1/admin/groups/{id}/members/", Form(("email", (member ?? this).User)));
+        await JoinDepartmentAsync(id, member ?? this);
         JsonNode? library = await SendAsync(HttpMethod.Post, $"api/v2.1/admin/groups/{id}/group-owned-libraries/", Form(("repo_name", libraryName)));
         return (id, Text(library, "repo_id"));
     }
+
+    /// <summary>Adds a person to a department. Only the administrator can.</summary>
+    public Task JoinDepartmentAsync(int department, TestServer person) =>
+        SendAsync(HttpMethod.Post, $"api/v2.1/admin/groups/{department}/members/", Form(("email", person.User)));
+
+    /// <summary>Takes a person out of a department, whose libraries they then no longer see. Only the administrator can.</summary>
+    public Task LeaveDepartmentAsync(int department, TestServer person) =>
+        SendAsync(HttpMethod.Delete, $"api/v2.1/admin/groups/{department}/members/{Uri.EscapeDataString(person.User)}/");
+
+    /// <summary>
+    /// Shares a library that belongs to a department with one person outside it. Only the administrator can, who has to be in the
+    /// department and runs it from then on.
+    /// </summary>
+    public async Task ShareFromDepartmentAsync(int department, string library, TestServer person, string permission)
+    {
+        await SendAsync(HttpMethod.Put, $"api/v2.1/admin/groups/{department}/members/{Uri.EscapeDataString(User)}/", Form(("is_admin", "true")));
+        await SendAsync(HttpMethod.Post, $"api/v2.1/group-owned-libraries/{library}/user-share/", Form(("username", person.User), ("permission", permission), ("path", "/")));
+    }
+
+    /// <summary>Shares a library with everyone on the server.</summary>
+    public Task ShareWithEveryoneAsync(string library, string permission) =>
+        SendAsync(HttpMethod.Put, $"api2/shared-repos/{library}/?share_type=public&permission={permission}");
 
     /// <summary>Shares a library with one person.</summary>
     /// <param name="library">The library.</param>
